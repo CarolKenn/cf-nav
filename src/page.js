@@ -1,6 +1,16 @@
 const esc = (s) =>
   String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
+/* 背景值写进 CSS：渐变原样输出，其余包成 url() 并去掉可能破坏语法的字符 */
+const cssUrl = (v) => {
+  const s = String(v ?? '');
+  return /gradient\(/i.test(s) ? s : `url("${s.replace(/["\\\n\r]/g, '')}")`;
+};
+const pct = (v, fallback) => {
+  const n = Number(v);
+  return String((Number.isFinite(n) ? n : fallback) / 100);
+};
+
 const CSS = `
 *{box-sizing:border-box}
 :root{
@@ -37,6 +47,16 @@ body{
 .b1{width:58vw;height:58vw;left:-14vw;bottom:-26vw;background:radial-gradient(circle at 36% 36%, var(--b1), transparent 62%)}
 .b2{width:44vw;height:44vw;right:-8vw;bottom:-14vw;background:radial-gradient(circle at 60% 40%, var(--b3), transparent 62%);animation-delay:-6s}
 .b3{width:38vw;height:38vw;left:34vw;top:-18vw;background:radial-gradient(circle at 50% 50%, var(--b2), transparent 54%);opacity:.26;animation-delay:-12s}
+
+/* 自定义背景图：图片层 / 压暗层 / 主题色层，三层都由 CSS 变量驱动，未设置时完全透明 */
+.bg .pic,.bg .veil,.bg .tint{position:absolute;inset:0;display:block;pointer-events:none}
+.bg .pic{inset:-5px;background-image:var(--bg-img,none);background-position:center;
+  background-size:cover;background-repeat:no-repeat;
+  filter:blur(var(--bg-blur,0px));transform:translateZ(0)}
+.bg .veil{background:#04060f;opacity:var(--bg-dim,0)}
+.bg .tint{background:inherit;opacity:var(--bg-tint,0)}
+/* 有背景图时光斑收敛，别把照片染成一片粉 */
+.bg.has-img .blob{opacity:.14}
 .bg::after{content:"";position:absolute;inset:0;pointer-events:none;opacity:.13;mix-blend-mode:overlay;
   background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='140' height='140'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.85' numOctaves='2' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='140' height='140' filter='url(%23n)'/%3E%3C/svg%3E");}
 @keyframes drift{0%,100%{transform:translate3d(0,0,0) scale(1)}50%{transform:translate3d(2.4vw,-2.4vh,0) scale(1.09)}}
@@ -170,6 +190,35 @@ body{
 .sheet .btn.danger:hover{background:rgba(255,60,90,.28)}
 .sheet .btn:disabled{opacity:.55;cursor:default}
 
+/* 背景设置面板 */
+.sheet .box.bgbox{max-height:88vh;overflow:auto}
+.bgprev{position:relative;height:76px;margin-bottom:12px;border-radius:11px;overflow:hidden;
+  border:1px solid rgba(255,255,255,.13);background-color:rgba(255,255,255,.04);
+  background-size:cover;background-position:center}
+.bgprev::after{content:"当前是默认渐变背景";position:absolute;inset:0;display:grid;place-items:center;
+  font-size:11px;color:var(--muted2)}
+.bgprev.has::after{display:none}
+.sheet .row3{display:grid;grid-template-columns:1fr auto;gap:8px;align-items:center}
+.sheet .btn.mini{flex:0 0 auto;height:34px;padding:0 12px}
+.sheet .drop{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;
+  height:62px;border-radius:10px;border:1px dashed rgba(255,255,255,.22);cursor:pointer;
+  background:rgba(255,255,255,.03);transition:.16s}
+.sheet .drop:hover,.sheet .drop.over{border-color:rgba(160,185,255,.75);background:rgba(255,255,255,.07)}
+.sheet .drop.busy{opacity:.55;pointer-events:none}
+.sheet .drop b{font-size:12px;font-weight:600}
+.sheet .drop small{font-size:10.5px;color:var(--muted2)}
+.sl{display:grid;grid-template-columns:46px 1fr 42px;align-items:center;gap:8px;margin-bottom:7px;
+  font-size:11px;color:var(--muted)}
+.sl b{font-size:11px;font-weight:600;color:rgba(255,255,255,.85);text-align:right;
+  font-variant-numeric:tabular-nums}
+.sl input[type=range]{width:100%;height:16px;accent-color:#7f9dff;cursor:pointer}
+.grads{display:grid;grid-template-columns:repeat(3,1fr);gap:6px}
+.grads .grd{position:relative;height:38px;padding:0;border-radius:8px;cursor:pointer;overflow:hidden;
+  border:1px solid rgba(255,255,255,.16);background-size:cover;font:inherit;transition:.16s}
+.grads .grd:hover{border-color:rgba(170,195,255,.8);transform:translateY(-1px)}
+.grads .grd span{position:absolute;left:0;right:0;bottom:0;padding:2px 0;text-align:center;
+  font-size:9.5px;color:rgba(255,255,255,.92);background:linear-gradient(transparent,rgba(0,0,0,.6))}
+
 #toast{position:fixed;left:50%;bottom:26px;transform:translate(-50%,20px);opacity:0;pointer-events:none;
   padding:10px 18px;border-radius:10px;background:rgba(20,24,46,.94);border:1px solid rgba(255,255,255,.16);
   font-size:12.5px;transition:.24s;z-index:40;max-width:80vw;text-align:center}
@@ -302,6 +351,7 @@ const CLIENT_JS = `
     if (state.editing) {
       html += '<div class="ebar"><b>编辑模式</b><span>点卡片修改 · 右上角 × 删除</span>'
         + '<span class="sp"></span>'
+        + '<button type="button" data-ebar="bg">\\u25a3 背景</button>'
         + '<button type="button" data-ebar="add">\\uff0b 新增</button>'
         + '<button type="button" class="done" data-ebar="done">完成</button></div>';
     }
@@ -380,6 +430,7 @@ const CLIENT_JS = `
     site = next;
     apps = next.apps;
     syncGroups();
+    applyBgFromSite();
     render();
     renderStats();
   }
@@ -500,6 +551,202 @@ const CLIENT_JS = `
     render();
   }
 
+  /* ── 背景图片 ── */
+  var bgSheet = document.getElementById('bgsheet');
+  var bgFile = document.getElementById('bg-file');
+  var bgDrop = document.getElementById('bg-drop');
+  var GRADS = [
+    ['极光', 'linear-gradient(135deg,#0a1b3d 0%,#1b0f3b 45%,#06251f 100%)'],
+    ['深海', 'radial-gradient(70% 70% at 25% 20%,#12557c 0%,#061420 62%,#03080f 100%)'],
+    ['暮色', 'linear-gradient(160deg,#2b1442 0%,#150a22 55%,#0a0512 100%)'],
+    ['松林', 'linear-gradient(150deg,#103026 0%,#071a14 55%,#050c0a 100%)'],
+    ['暖砂', 'linear-gradient(160deg,#3a2418 0%,#1e1109 60%,#0c0603 100%)'],
+    ['灰岩', 'linear-gradient(180deg,#16191f 0%,#0a0b0e 100%)']
+  ];
+  var bgDraft = readBg();
+
+  function readBg(){
+    return {
+      image: site.bgImage || '',
+      blur: Number(site.bgBlur) || 0,
+      dim: site.bgDim == null ? 35 : Number(site.bgDim),
+      tint: site.bgTint == null ? 30 : Number(site.bgTint)
+    };
+  }
+
+  function cssImg(v){
+    v = String(v || '');
+    if (/gradient\\(/i.test(v)) return v;
+    return 'url("' + v.replace(/["\\\\\\n\\r]/g, '') + '")';
+  }
+
+  function paintBg(){
+    var st = document.documentElement.style;
+    var bgEl = document.querySelector('.bg');
+    if (bgEl) bgEl.classList.toggle('has-img', !!bgDraft.image);
+    if (!bgDraft.image) {
+      st.removeProperty('--bg-img'); st.removeProperty('--bg-blur');
+      st.removeProperty('--bg-dim'); st.removeProperty('--bg-tint');
+    } else {
+      st.setProperty('--bg-img', cssImg(bgDraft.image));
+      st.setProperty('--bg-blur', bgDraft.blur + 'px');
+      st.setProperty('--bg-dim', String(bgDraft.dim / 100));
+      st.setProperty('--bg-tint', String(bgDraft.tint / 100));
+    }
+    var prev = document.getElementById('bg-prev');
+    if (prev) {
+      if (bgDraft.image) {
+        prev.style.backgroundImage = cssImg(bgDraft.image);
+        prev.classList.add('has');
+      } else {
+        prev.style.backgroundImage = 'none';
+        prev.classList.remove('has');
+      }
+    }
+    [['blur','px'], ['dim','%'], ['tint','%']].forEach(function(p){
+      var out = document.getElementById('v-' + p[0]);
+      if (out) out.textContent = bgDraft[p[0]] + p[1];
+      var sl = document.getElementById('bg-' + p[0]);
+      if (sl && String(sl.value) !== String(bgDraft[p[0]])) sl.value = bgDraft[p[0]];
+    });
+  }
+
+  function applyBgFromSite(){
+    bgDraft = readBg();
+    paintBg();
+  }
+
+  function openBgSheet(){
+    if (!bgSheet) return;
+    bgDraft = readBg();
+    var urlEl = document.getElementById('bg-url');
+    if (urlEl) urlEl.value = /gradient\\(/i.test(bgDraft.image) ? '' : (bgDraft.image || '');
+    paintBg();
+    bgSheet.classList.add('on');
+  }
+
+  function closeBgSheet(revert){
+    if (!bgSheet) return;
+    bgSheet.classList.remove('on');
+    if (revert) applyBgFromSite();
+  }
+
+  function shrink(img, maxW, q){
+    var w = img.naturalWidth || img.width;
+    var h = img.naturalHeight || img.height;
+    if (!w || !h) return '';
+    if (w > maxW) { h = Math.max(1, Math.round(h * maxW / w)); w = maxW; }
+    var c = document.createElement('canvas');
+    c.width = w; c.height = h;
+    var ctx = c.getContext('2d');
+    if (!ctx) return '';
+    ctx.fillStyle = '#05070f'; ctx.fillRect(0, 0, w, h);
+    ctx.imageSmoothingQuality = 'high';
+    ctx.drawImage(img, 0, 0, w, h);
+    return c.toDataURL('image/jpeg', q);
+  }
+
+  /* 本地图片：缩放 + JPEG 压缩，控制住 KV 里的体积 */
+  function loadImageFile(file){
+    if (!file) return;
+    if (!/^image\\//.test(file.type || '')) { toast('请选择图片文件'); return; }
+    if (bgDrop) bgDrop.classList.add('busy');
+    var done = function(){ if (bgDrop) bgDrop.classList.remove('busy'); };
+    var fr = new FileReader();
+    fr.onerror = function(){ toast('读取失败，换一张试试'); done(); };
+    fr.onload = function(){
+      var img = new Image();
+      img.onerror = function(){ toast('这张图读不出来（HEIC 请先转 JPG）'); done(); };
+      img.onload = function(){
+        var steps = [[1600,.82],[1400,.76],[1200,.7],[900,.64],[700,.56]];
+        var out = '';
+        for (var i = 0; i < steps.length; i++) {
+          out = shrink(img, steps[i][0], steps[i][1]);
+          if (out && out.length <= 760000) break;
+        }
+        if (!out) { toast('图片处理失败'); done(); return; }
+        var fresh = !bgDraft.image;
+        bgDraft.image = out;
+        if (fresh) { bgDraft.dim = 40; bgDraft.tint = 20; }
+        var urlEl = document.getElementById('bg-url');
+        if (urlEl) urlEl.value = '';
+        paintBg();
+        toast('已载入图片 ' + Math.round(out.length * 0.75 / 1024) + ' KB，记得保存');
+        done();
+      };
+      img.src = fr.result;
+    };
+    fr.readAsDataURL(file);
+  }
+
+  function renderGrads(){
+    var box = document.getElementById('bg-grads');
+    if (!box) return;
+    box.innerHTML = GRADS.map(function(g, i){
+      return '<button type="button" class="grd" data-grad="' + i + '" title="' + esc(g[0]) + '"'
+        + ' style="background-image:' + g[1] + '"><span>' + esc(g[0]) + '</span></button>';
+    }).join('');
+  }
+
+  function saveBg(){
+    var btn = document.getElementById('bg-save');
+    var payload = {
+      title: site.title, desc: site.desc, theme: site.theme, footer: site.footer,
+      showStats: site.showStats !== false,
+      groupOrder: site.groupOrder || [],
+      apps: apps,
+      bgImage: bgDraft.image, bgBlur: bgDraft.blur, bgDim: bgDraft.dim, bgTint: bgDraft.tint
+    };
+    if (btn) { btn.disabled = true; btn.textContent = '保存中…'; }
+    api('PUT', '/api/admin/site', payload)
+      .then(function(d){
+        var had = !!d.site.bgImage;
+        applySite(d.site);
+        backupBg();
+        closeBgSheet(false);
+        toast(had ? '背景已更新' : '已恢复默认背景');
+      })
+      .catch(function(err){ toast('保存失败：' + err.message); })
+      .then(function(){ if (btn) { btn.disabled = false; btn.textContent = '保存'; } });
+  }
+
+  /* 后台 /admin 的保存只提交标题等字段，会把背景覆盖掉：
+     本地留一份备份，管理员下次打开首页时静默补回去 */
+  function backupBg(){
+    try {
+      if (!site.bgImage) localStorage.removeItem('nav-bg');
+      else localStorage.setItem('nav-bg', JSON.stringify({
+        image: site.bgImage, blur: Number(site.bgBlur) || 0,
+        dim: site.bgDim == null ? 35 : Number(site.bgDim),
+        tint: site.bgTint == null ? 30 : Number(site.bgTint)
+      }));
+    } catch (e) {}
+  }
+
+  function healBg(){
+    if (!canEdit) return;
+    if (site.bgImage) { backupBg(); return; }
+    var raw = null;
+    try { raw = localStorage.getItem('nav-bg'); } catch (e) {}
+    if (!raw) return;
+    var b = null;
+    try { b = JSON.parse(raw); } catch (e) {}
+    if (!b || !b.image) return;
+    // 每个标签页只尝试一次，失败就安静放弃
+    try {
+      if (sessionStorage.getItem('nav-bg-healed')) return;
+      sessionStorage.setItem('nav-bg-healed', '1');
+    } catch (e) {}
+    api('PUT', '/api/admin/site', {
+      title: site.title, desc: site.desc, theme: site.theme, footer: site.footer,
+      showStats: site.showStats !== false, groupOrder: site.groupOrder || [], apps: apps,
+      bgImage: b.image, bgBlur: b.blur, bgDim: b.dim, bgTint: b.tint
+    }).then(function(d){
+      applySite(d.site);
+      toast('已恢复被后台保存覆盖的背景');
+    }).catch(function(){});
+  }
+
   // 主题切换
   var themes = ['style1', 'style2', 'style3', 'style4'];
   var names = { style1: 'Style 1', style2: 'Style 2', style3: 'Style 3', style4: 'Style 4' };
@@ -532,6 +779,7 @@ const CLIENT_JS = `
   }
   document.addEventListener('keydown', function(e){
     if (e.key === 'Escape') {
+      if (bgSheet && bgSheet.classList.contains('on')) { closeBgSheet(true); return; }
       if (sheet && sheet.classList.contains('on')) { closeSheet(); return; }
       var t0 = (e.target.tagName || '').toLowerCase();
       if (t0 === 'input' || t0 === 'textarea') return;
@@ -546,7 +794,9 @@ const CLIENT_JS = `
 
     var ebarBtn = el.closest ? el.closest('[data-ebar]') : null;
     if (ebarBtn) {
-      if (ebarBtn.dataset.ebar === 'done') setEditing(false);
+      var act = ebarBtn.dataset.ebar;
+      if (act === 'done') setEditing(false);
+      else if (act === 'bg') openBgSheet();
       else openSheet(null, firstGroup());
       return;
     }
@@ -587,10 +837,76 @@ const CLIENT_JS = `
     });
   }
 
+  if (bgSheet) {
+    renderGrads();
+    paintBg();
+    var urlEl = document.getElementById('bg-url');
+    var applyUrl = function(){
+      var v = (urlEl && urlEl.value || '').trim();
+      if (!v) { toast('先填一个图片地址'); return; }
+      var fresh = !bgDraft.image;
+      bgDraft.image = v;
+      if (fresh) { bgDraft.dim = 40; bgDraft.tint = 20; }
+      paintBg();
+    };
+    var applyBtn = document.getElementById('bg-apply');
+    if (applyBtn) applyBtn.addEventListener('click', applyUrl);
+    if (urlEl) urlEl.addEventListener('keydown', function(e){
+      if (e.key === 'Enter') { e.preventDefault(); applyUrl(); }
+    });
+
+    ['blur', 'dim', 'tint'].forEach(function(k){
+      var sl = document.getElementById('bg-' + k);
+      if (!sl) return;
+      sl.addEventListener('input', function(){ bgDraft[k] = Number(sl.value); paintBg(); });
+    });
+
+    if (bgFile) bgFile.addEventListener('change', function(){
+      if (bgFile.files && bgFile.files[0]) loadImageFile(bgFile.files[0]);
+      bgFile.value = '';
+    });
+    if (bgDrop) {
+      ['dragenter', 'dragover'].forEach(function(t){
+        bgDrop.addEventListener(t, function(e){ e.preventDefault(); bgDrop.classList.add('over'); });
+      });
+      ['dragleave', 'drop'].forEach(function(t){
+        bgDrop.addEventListener(t, function(e){ e.preventDefault(); bgDrop.classList.remove('over'); });
+      });
+      bgDrop.addEventListener('drop', function(e){
+        var f = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
+        if (f) loadImageFile(f);
+      });
+    }
+
+    var gradsBox = document.getElementById('bg-grads');
+    if (gradsBox) gradsBox.addEventListener('click', function(e){
+      var g = e.target.closest ? e.target.closest('[data-grad]') : null;
+      if (!g) return;
+      bgDraft.image = GRADS[Number(g.dataset.grad)][1];
+      // 渐变本身已经很干净，默认少压暗、少叠主题色
+      bgDraft.dim = 20; bgDraft.tint = 15;
+      if (urlEl) urlEl.value = '';
+      paintBg();
+    });
+
+    var clearBtn = document.getElementById('bg-clear');
+    if (clearBtn) clearBtn.addEventListener('click', function(){
+      bgDraft.image = '';
+      if (urlEl) urlEl.value = '';
+      paintBg();
+    });
+    var cancelBtn = document.getElementById('bg-cancel');
+    if (cancelBtn) cancelBtn.addEventListener('click', function(){ closeBgSheet(true); });
+    var bgSaveBtn = document.getElementById('bg-save');
+    if (bgSaveBtn) bgSaveBtn.addEventListener('click', saveBg);
+    bgSheet.addEventListener('click', function(e){ if (e.target === bgSheet) closeBgSheet(true); });
+  }
+
   tick();
   setInterval(tick, 1000);
   renderStats();
   render();
+  healBg();
   track(null);
 })();
 `;
@@ -607,9 +923,10 @@ export function renderPage({ site, stats = {}, canEdit = false }) {
 <meta name="description" content="${esc(site.desc || '')}">
 <link rel="icon" href="/favicon.svg" type="image/svg+xml">
 <style>${CSS}</style>
+${site.bgImage ? `<style>:root{--bg-img:${cssUrl(site.bgImage)};--bg-blur:${Number(site.bgBlur) || 0}px;--bg-dim:${pct(site.bgDim, 35)};--bg-tint:${pct(site.bgTint, 30)}}</style>` : ''}
 </head>
 <body>
-<div class="bg"><i class="blob b1"></i><i class="blob b2"></i><i class="blob b3"></i></div>
+<div class="bg${site.bgImage ? ' has-img' : ''}"><i class="pic"></i><i class="veil"></i><i class="tint"></i><i class="blob b1"></i><i class="blob b2"></i><i class="blob b3"></i></div>
 <main class="wrap">
   <header class="hero">
     <div class="hero-row">
@@ -654,6 +971,31 @@ export function renderPage({ site, stats = {}, canEdit = false }) {
       <button class="btn danger" id="s-del" type="button">删除</button>
       <button class="btn" id="s-cancel" type="button">取消</button>
       <button class="btn primary" id="s-save" type="button">保存</button>
+    </div>
+  </div>
+</div>
+<div class="sheet" id="bgsheet" role="dialog" aria-modal="true">
+  <div class="box bgbox">
+    <h3>背景图片<span>支持外链 / 本地上传 / 渐变</span></h3>
+    <div class="bgprev" id="bg-prev"></div>
+    <div class="f"><label>图片地址</label>
+      <div class="row3">
+        <input type="text" id="bg-url" maxlength="2000" placeholder="https://…/photo.jpg" autocomplete="off">
+        <button class="btn mini" id="bg-apply" type="button">应用</button>
+      </div></div>
+    <div class="f"><label>或上传本地图片</label>
+      <label class="drop" id="bg-drop"><input type="file" id="bg-file" accept="image/*" hidden>
+        <b>点击选择 / 拖入图片</b><small>自动缩放到 1600px 并压缩，存进 KV</small></label></div>
+    <div class="f">
+      <div class="sl"><span>模糊</span><input type="range" id="bg-blur" min="0" max="24" step="1" value="0"><b id="v-blur">0px</b></div>
+      <div class="sl"><span>压暗</span><input type="range" id="bg-dim" min="0" max="85" step="5" value="35"><b id="v-dim">35%</b></div>
+      <div class="sl"><span>主题色</span><input type="range" id="bg-tint" min="0" max="100" step="5" value="30"><b id="v-tint">30%</b></div>
+    </div>
+    <div class="f"><label>渐变预设（不占用存储）</label><div class="grads" id="bg-grads"></div></div>
+    <div class="acts">
+      <button class="btn danger" id="bg-clear" type="button">清除</button>
+      <button class="btn" id="bg-cancel" type="button">取消</button>
+      <button class="btn primary" id="bg-save" type="button">保存</button>
     </div>
   </div>
 </div>

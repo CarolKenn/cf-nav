@@ -7,6 +7,12 @@ export const DEFAULT_SITE = {
   theme: 'style1',
   footer: 'Worker + KV',
   showStats: true,
+  // 背景：bgImage 可为 http(s) 外链、data:image/jpeg;base64 或 CSS 渐变；
+  // bgBlur 高斯模糊像素，bgDim 压暗百分比，bgTint 主题渐变覆盖百分比
+  bgImage: '',
+  bgBlur: 0,
+  bgDim: 35,
+  bgTint: 30,
   groupOrder: ['APP', '工具', '娱乐'],
   apps: [
     { id: 'sunpanel', name: 'Sun-Panel', url: 'https://github.com/naiba/nav', icon: 'S', color: '#2563eb', group: 'APP', desc: '开源导航面板' },
@@ -29,6 +35,30 @@ export const DEFAULT_SITE = {
   ],
 };
 
+function clampNum(v, fallback, min, max) {
+  const n = Number(v);
+  return Number.isFinite(n) ? Math.min(max, Math.max(min, n)) : fallback;
+}
+
+/**
+ * 背景值只放行三类，避免把任意字符串塞进 CSS：
+ *  - CSS 渐变（linear/radial/conic-gradient）
+ *  - data:image/...;base64（本地上传后被压缩成 JPEG）
+ *  - http(s) 外链
+ */
+export function cleanBgImage(raw) {
+  const v = String(raw ?? '').trim();
+  if (!v) return '';
+  if (v.length > 1_500_000) return '';
+
+  if (/^(linear|radial|conic)-gradient\(/i.test(v)) {
+    return /^[a-z0-9#%.,()\s-]+$/i.test(v) && v.length <= 400 ? v : '';
+  }
+  if (/^data:image\/(png|jpeg|jpg|webp|gif|avif);base64,[a-z0-9+/=]+$/i.test(v)) return v;
+  if (/^https?:\/\/[^\s"'()\\]+$/i.test(v)) return v.slice(0, 2000);
+  return '';
+}
+
 export function normalizeSite(input) {
   const s = input && typeof input === 'object' ? input : {};
   const base = { ...DEFAULT_SITE, ...s };
@@ -38,6 +68,10 @@ export function normalizeSite(input) {
     theme: ['style1', 'style2', 'style3', 'style4'].includes(base.theme) ? base.theme : 'style1',
     footer: String(base.footer || '').slice(0, 80),
     showStats: base.showStats !== false,
+    bgImage: cleanBgImage(base.bgImage),
+    bgBlur: clampNum(base.bgBlur, 0, 0, 24),
+    bgDim: clampNum(base.bgDim, 35, 0, 85),
+    bgTint: clampNum(base.bgTint, 30, 0, 100),
     groupOrder: Array.isArray(base.groupOrder) ? base.groupOrder.map((g) => String(g)).slice(0, 20) : [],
     apps: (Array.isArray(base.apps) ? base.apps : []).map((a, i) => ({
       id: String(a.id || 'app-' + i),
