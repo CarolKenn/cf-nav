@@ -230,12 +230,20 @@ body{
 .foot a{color:var(--muted);text-decoration:none}
 .foot a:hover{color:#fff;text-decoration:underline}
 
-.fab{position:fixed;right:16px;bottom:16px;display:flex;flex-direction:column;gap:9px;z-index:8}
-.fab button,.fab a{width:38px;height:38px;border-radius:11px;display:grid;place-items:center;cursor:pointer;
-  background:rgba(10,12,26,.55);border:1px solid rgba(255,255,255,.16);color:#fff;font-size:15px;text-decoration:none;
-  -webkit-backdrop-filter:blur(10px);backdrop-filter:blur(10px);transition:.18s}
-.fab button:hover,.fab a:hover{background:rgba(255,255,255,.16);border-color:rgba(255,255,255,.34)}
-.fab button.on{background:linear-gradient(135deg,#4f7dff,#ff5fb4);border-color:transparent;color:#fff}
+.fab{position:fixed;right:18px;bottom:18px;display:flex;flex-direction:column;align-items:flex-end;gap:10px;z-index:20}
+.fab button,.fab a{display:inline-flex;align-items:center;justify-content:center;gap:7px;
+  height:42px;padding:0 15px;border-radius:13px;cursor:pointer;color:#fff;font:inherit;
+  font-size:13.5px;font-weight:600;line-height:1;text-decoration:none;letter-spacing:.01em;
+  background:rgba(8,10,22,.74);border:1px solid rgba(255,255,255,.22);
+  -webkit-backdrop-filter:blur(12px);backdrop-filter:blur(12px);
+  box-shadow:0 8px 22px rgba(0,0,0,.34);transition:transform .18s,background .18s,border-color .18s,box-shadow .18s}
+.fab button:hover,.fab a:hover{background:rgba(255,255,255,.2);border-color:rgba(255,255,255,.42);transform:translateY(-1px)}
+.fab .ic{font-size:15px;line-height:1;display:block}
+@media (max-width:600px){ .fab{right:12px;bottom:12px;gap:8px} .fab button,.fab a{height:40px;padding:0 13px;font-size:13px} }
+#editBtn{background:linear-gradient(135deg,#4f7dff,#ff5fb4);border-color:transparent;
+  box-shadow:0 10px 26px rgba(79,125,255,.38)}
+#editBtn:hover{filter:brightness(1.08);background:linear-gradient(135deg,#4f7dff,#ff5fb4)}
+#editBtn.on{background:linear-gradient(135deg,#22c55e,#0ea5e9);box-shadow:0 10px 26px rgba(34,197,94,.42)}
 .edit-on #themeBtn{display:none}
 
 @media (max-width:600px){
@@ -544,8 +552,11 @@ const CLIENT_JS = `
     document.documentElement.classList.toggle('edit-on', state.editing);
     if (editBtn) {
       editBtn.classList.toggle('on', state.editing);
-      editBtn.textContent = state.editing ? '\\u2713' : '\\u270e';
-      editBtn.title = state.editing ? '退出编辑' : (canEdit ? '编辑模式' : '登录后编辑');
+      var ic = editBtn.querySelector('.ic');
+      var lb = editBtn.querySelector('.lbl');
+      if (ic) ic.textContent = state.editing ? '\u2713' : '\u270e';
+      if (lb) lb.textContent = state.editing ? '完成' : '编辑';
+      editBtn.title = state.editing ? '退出编辑' : (canEdit ? '编辑模式' : '登录后才能编辑');
     }
     if (!state.editing) closeSheet();
     render();
@@ -945,9 +956,9 @@ ${site.bgImage ? `<style>:root{--bg-img:${cssUrl(site.bgImage)};--bg-blur:${Numb
   <footer class="foot"><span id="styleName">Style 1</span> · ${esc(site.footer || 'Worker + KV')} · <a href="/admin">管理</a></footer>
 </main>
 <div class="fab">
-  <button id="themeBtn" type="button" title="切换配色" aria-label="切换配色">◐</button>
-  <button id="editBtn" type="button" title="${canEdit ? '编辑模式' : '登录后编辑'}" aria-label="编辑">✎</button>
-  ${canEdit ? '<a href="/admin" title="后台设置" aria-label="后台设置">⚙</a>' : ''}
+  <button id="themeBtn" type="button" title="切换配色" aria-label="切换配色"><span class="ic">◐</span><span class="lbl">配色</span></button>
+  <button id="editBtn" type="button" title="${canEdit ? '编辑模式' : '登录后才能编辑'}" aria-label="编辑"><span class="ic">✎</span><span class="lbl">编辑</span></button>
+  ${canEdit ? '<a href="/admin" title="后台设置" aria-label="后台设置"><span class="ic">⚙</span><span class="lbl">后台</span></a>' : ''}
 </div>
 
 <div class="sheet" id="sheet" role="dialog" aria-modal="true">
