@@ -244,7 +244,6 @@ body{
   box-shadow:0 10px 26px rgba(79,125,255,.38)}
 #editBtn:hover{filter:brightness(1.08);background:linear-gradient(135deg,#4f7dff,#ff5fb4)}
 #editBtn.on{background:linear-gradient(135deg,#22c55e,#0ea5e9);box-shadow:0 10px 26px rgba(34,197,94,.42)}
-.edit-on #themeBtn{display:none}
 
 @media (max-width:600px){
   .wrap{padding:34px 16px 88px}
@@ -758,24 +757,12 @@ const CLIENT_JS = `
     }).catch(function(){});
   }
 
-  // 主题切换
-  var themes = ['style1', 'style2', 'style3', 'style4'];
-  var names = { style1: 'Style 1', style2: 'Style 2', style3: 'Style 3', style4: 'Style 4' };
-  function applyTheme(t){
-    document.documentElement.setAttribute('data-theme', t);
-    var label = document.getElementById('styleName');
-    if (label) label.textContent = names[t] || t;
-    try { localStorage.setItem('nav-theme', t); } catch (e) {}
-  }
-  var saved = null;
-  try { saved = localStorage.getItem('nav-theme'); } catch (e) {}
-  applyTheme(saved && themes.indexOf(saved) >= 0 ? saved : (site.theme || 'style1'));
-
-  var themeBtn = document.getElementById('themeBtn');
-  if (themeBtn) themeBtn.addEventListener('click', function(){
-    var cur = document.documentElement.getAttribute('data-theme') || 'style1';
-    applyTheme(themes[(themes.indexOf(cur) + 1) % themes.length]);
-  });
+  // 主题由后台配置决定（配色按钮已移除，访客不再本地切换）
+  var themeNames = { style1: 'Style 1', style2: 'Style 2', style3: 'Style 3', style4: 'Style 4' };
+  try { localStorage.removeItem('nav-theme'); } catch (e) {}
+  var themeNow = document.documentElement.getAttribute('data-theme') || site.theme || 'style1';
+  var themeLabel = document.getElementById('styleName');
+  if (themeLabel) themeLabel.textContent = themeNames[themeNow] || themeNow;
 
   if (qEl) {
     qEl.addEventListener('input', function(){ state.q = qEl.value; render(); });
@@ -953,10 +940,9 @@ ${site.bgImage ? `<style>:root{--bg-img:${cssUrl(site.bgImage)};--bg-blur:${Numb
   </header>
   ${site.showStats === false ? '' : '<section class="sec"><h2 class="sec-h">站点概览</h2><div class="stats" id="stats"></div></section>'}
   <div id="groups"></div>
-  <footer class="foot"><span id="styleName">Style 1</span> · ${esc(site.footer || 'Worker + KV')} · <a href="/admin">管理</a></footer>
+  <footer class="foot"><span id="styleName">${esc({ style1: 'Style 1', style2: 'Style 2', style3: 'Style 3', style4: 'Style 4' }[site.theme] || 'Style 1')}</span> · ${esc(site.footer || 'Worker + KV')} · <a href="/admin">管理</a></footer>
 </main>
 <div class="fab">
-  <button id="themeBtn" type="button" title="切换配色" aria-label="切换配色"><span class="ic">◐</span><span class="lbl">配色</span></button>
   <button id="editBtn" type="button" title="${canEdit ? '编辑模式' : '登录后才能编辑'}" aria-label="编辑"><span class="ic">✎</span><span class="lbl">编辑</span></button>
   ${canEdit ? '<a href="/admin" title="后台设置" aria-label="后台设置"><span class="ic">⚙</span><span class="lbl">后台</span></a>' : ''}
 </div>
