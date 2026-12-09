@@ -31,7 +31,7 @@ const stub = `<script>
       var id2 = decodeURIComponent(url.split('/').pop());
       fake.apps = fake.apps.filter(function(a){ return a.id !== id2; });
     } else if (/admin\\/site$/.test(url)) {
-      ['bgImage','bgBlur','bgDim','bgTint'].forEach(function(k){ if (b[k] != null) fake[k] = b[k]; });
+      ['bgImage','bgBlur','bgDim'].forEach(function(k){ if (b[k] != null) fake[k] = b[k]; });
     }
     return Promise.resolve({ ok:true, status:200, text:function(){
       return Promise.resolve(JSON.stringify({ ok:true, site:fake }));

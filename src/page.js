@@ -26,9 +26,6 @@ const CSS = `
   --b1:#ff2d95; --b2:#4a63ff; --b3:#ff77d0;
   --glow:rgba(84,116,255,.34);
 }
-html[data-theme="style2"]{--bg1:#03110e;--bg2:#08283a;--bg3:#042a22;--b1:#14d6a5;--b2:#1e7bff;--b3:#38f0c8;--glow:rgba(30,200,180,.28)}
-html[data-theme="style3"]{--bg1:#150611;--bg2:#3a1230;--bg3:#2a0b18;--b1:#ff6a1a;--b2:#c026d3;--b3:#ffb26b;--glow:rgba(255,120,60,.26)}
-html[data-theme="style4"]{--bg1:#04060f;--bg2:#101828;--bg3:#0a0f1c;--b1:#3b82f6;--b2:#8b5cf6;--b3:#22d3ee;--glow:rgba(120,140,255,.28)}
 html,body{height:100%}
 body{
   margin:0;min-height:100vh;color:var(--fg);background:var(--bg1);
@@ -48,13 +45,12 @@ body{
 .b2{width:44vw;height:44vw;right:-8vw;bottom:-14vw;background:radial-gradient(circle at 60% 40%, var(--b3), transparent 62%);animation-delay:-6s}
 .b3{width:38vw;height:38vw;left:34vw;top:-18vw;background:radial-gradient(circle at 50% 50%, var(--b2), transparent 54%);opacity:.26;animation-delay:-12s}
 
-/* 自定义背景图：图片层 / 压暗层 / 主题色层，三层都由 CSS 变量驱动，未设置时完全透明 */
-.bg .pic,.bg .veil,.bg .tint{position:absolute;inset:0;display:block;pointer-events:none}
+/* 自定义背景图：图片层 + 压暗层，两层由 CSS 变量驱动，未设置时完全透明 */
+.bg .pic,.bg .veil{position:absolute;inset:0;display:block;pointer-events:none}
 .bg .pic{inset:-5px;background-image:var(--bg-img,none);background-position:center;
   background-size:cover;background-repeat:no-repeat;
   filter:blur(var(--bg-blur,0px));transform:translateZ(0)}
 .bg .veil{background:#04060f;opacity:var(--bg-dim,0)}
-.bg .tint{background:inherit;opacity:var(--bg-tint,0)}
 /* 有背景图时光斑收敛，别把照片染成一片粉 */
 .bg.has-img .blob{opacity:.14}
 .bg::after{content:"";position:absolute;inset:0;pointer-events:none;opacity:.13;mix-blend-mode:overlay;
@@ -579,8 +575,7 @@ const CLIENT_JS = `
     return {
       image: site.bgImage || '',
       blur: Number(site.bgBlur) || 0,
-      dim: site.bgDim == null ? 35 : Number(site.bgDim),
-      tint: site.bgTint == null ? 30 : Number(site.bgTint)
+      dim: site.bgDim == null ? 35 : Number(site.bgDim)
     };
   }
 
@@ -596,12 +591,11 @@ const CLIENT_JS = `
     if (bgEl) bgEl.classList.toggle('has-img', !!bgDraft.image);
     if (!bgDraft.image) {
       st.removeProperty('--bg-img'); st.removeProperty('--bg-blur');
-      st.removeProperty('--bg-dim'); st.removeProperty('--bg-tint');
+      st.removeProperty('--bg-dim');
     } else {
       st.setProperty('--bg-img', cssImg(bgDraft.image));
       st.setProperty('--bg-blur', bgDraft.blur + 'px');
       st.setProperty('--bg-dim', String(bgDraft.dim / 100));
-      st.setProperty('--bg-tint', String(bgDraft.tint / 100));
     }
     var prev = document.getElementById('bg-prev');
     if (prev) {
@@ -613,7 +607,7 @@ const CLIENT_JS = `
         prev.classList.remove('has');
       }
     }
-    [['blur','px'], ['dim','%'], ['tint','%']].forEach(function(p){
+    [['blur','px'], ['dim','%']].forEach(function(p){
       var out = document.getElementById('v-' + p[0]);
       if (out) out.textContent = bgDraft[p[0]] + p[1];
       var sl = document.getElementById('bg-' + p[0]);
@@ -677,7 +671,7 @@ const CLIENT_JS = `
         if (!out) { toast('图片处理失败'); done(); return; }
         var fresh = !bgDraft.image;
         bgDraft.image = out;
-        if (fresh) { bgDraft.dim = 40; bgDraft.tint = 20; }
+        if (fresh) { bgDraft.dim = 40; }
         var urlEl = document.getElementById('bg-url');
         if (urlEl) urlEl.value = '';
         paintBg();
@@ -701,11 +695,11 @@ const CLIENT_JS = `
   function saveBg(){
     var btn = document.getElementById('bg-save');
     var payload = {
-      title: site.title, desc: site.desc, theme: site.theme, footer: site.footer,
+      title: site.title, desc: site.desc, footer: site.footer,
       showStats: site.showStats !== false,
       groupOrder: site.groupOrder || [],
       apps: apps,
-      bgImage: bgDraft.image, bgBlur: bgDraft.blur, bgDim: bgDraft.dim, bgTint: bgDraft.tint
+      bgImage: bgDraft.image, bgBlur: bgDraft.blur, bgDim: bgDraft.dim
     };
     if (btn) { btn.disabled = true; btn.textContent = '保存中…'; }
     api('PUT', '/api/admin/site', payload)
@@ -727,8 +721,7 @@ const CLIENT_JS = `
       if (!site.bgImage) localStorage.removeItem('nav-bg');
       else localStorage.setItem('nav-bg', JSON.stringify({
         image: site.bgImage, blur: Number(site.bgBlur) || 0,
-        dim: site.bgDim == null ? 35 : Number(site.bgDim),
-        tint: site.bgTint == null ? 30 : Number(site.bgTint)
+        dim: site.bgDim == null ? 35 : Number(site.bgDim)
       }));
     } catch (e) {}
   }
@@ -748,21 +741,17 @@ const CLIENT_JS = `
       sessionStorage.setItem('nav-bg-healed', '1');
     } catch (e) {}
     api('PUT', '/api/admin/site', {
-      title: site.title, desc: site.desc, theme: site.theme, footer: site.footer,
+      title: site.title, desc: site.desc, footer: site.footer,
       showStats: site.showStats !== false, groupOrder: site.groupOrder || [], apps: apps,
-      bgImage: b.image, bgBlur: b.blur, bgDim: b.dim, bgTint: b.tint
+      bgImage: b.image, bgBlur: b.blur, bgDim: b.dim
     }).then(function(d){
       applySite(d.site);
       toast('已恢复被后台保存覆盖的背景');
     }).catch(function(){});
   }
 
-  // 主题由后台配置决定（配色按钮已移除，访客不再本地切换）
-  var themeNames = { style1: 'Style 1', style2: 'Style 2', style3: 'Style 3', style4: 'Style 4' };
+  // 旧版访客端有配色切换，会在本地留 nav-theme；现在配色方案已移除，顺手清掉
   try { localStorage.removeItem('nav-theme'); } catch (e) {}
-  var themeNow = document.documentElement.getAttribute('data-theme') || site.theme || 'style1';
-  var themeLabel = document.getElementById('styleName');
-  if (themeLabel) themeLabel.textContent = themeNames[themeNow] || themeNow;
 
   if (qEl) {
     qEl.addEventListener('input', function(){ state.q = qEl.value; render(); });
@@ -844,7 +833,7 @@ const CLIENT_JS = `
       if (!v) { toast('先填一个图片地址'); return; }
       var fresh = !bgDraft.image;
       bgDraft.image = v;
-      if (fresh) { bgDraft.dim = 40; bgDraft.tint = 20; }
+      if (fresh) { bgDraft.dim = 40; }
       paintBg();
     };
     var applyBtn = document.getElementById('bg-apply');
@@ -853,7 +842,7 @@ const CLIENT_JS = `
       if (e.key === 'Enter') { e.preventDefault(); applyUrl(); }
     });
 
-    ['blur', 'dim', 'tint'].forEach(function(k){
+    ['blur', 'dim'].forEach(function(k){
       var sl = document.getElementById('bg-' + k);
       if (!sl) return;
       sl.addEventListener('input', function(){ bgDraft[k] = Number(sl.value); paintBg(); });
@@ -881,8 +870,8 @@ const CLIENT_JS = `
       var g = e.target.closest ? e.target.closest('[data-grad]') : null;
       if (!g) return;
       bgDraft.image = GRADS[Number(g.dataset.grad)][1];
-      // 渐变本身已经很干净，默认少压暗、少叠主题色
-      bgDraft.dim = 20; bgDraft.tint = 15;
+      // 渐变本身已经很干净，默认少压暗
+      bgDraft.dim = 20;
       if (urlEl) urlEl.value = '';
       paintBg();
     });
@@ -912,7 +901,7 @@ const CLIENT_JS = `
 export function renderPage({ site, stats = {}, canEdit = false }) {
   const boot = JSON.stringify({ site, stats, canEdit }).replace(/</g, '\\u003c');
   return `<!DOCTYPE html>
-<html lang="zh-CN" data-theme="${esc(site.theme || 'style1')}">
+<html lang="zh-CN">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
@@ -921,10 +910,10 @@ export function renderPage({ site, stats = {}, canEdit = false }) {
 <meta name="description" content="${esc(site.desc || '')}">
 <link rel="icon" href="/favicon.svg" type="image/svg+xml">
 <style>${CSS}</style>
-${site.bgImage ? `<style>:root{--bg-img:${cssUrl(site.bgImage)};--bg-blur:${Number(site.bgBlur) || 0}px;--bg-dim:${pct(site.bgDim, 35)};--bg-tint:${pct(site.bgTint, 30)}}</style>` : ''}
+${site.bgImage ? `<style>:root{--bg-img:${cssUrl(site.bgImage)};--bg-blur:${Number(site.bgBlur) || 0}px;--bg-dim:${pct(site.bgDim, 35)}}</style>` : ''}
 </head>
 <body>
-<div class="bg${site.bgImage ? ' has-img' : ''}"><i class="pic"></i><i class="veil"></i><i class="tint"></i><i class="blob b1"></i><i class="blob b2"></i><i class="blob b3"></i></div>
+<div class="bg${site.bgImage ? ' has-img' : ''}"><i class="pic"></i><i class="veil"></i><i class="blob b1"></i><i class="blob b2"></i><i class="blob b3"></i></div>
 <main class="wrap">
   <header class="hero">
     <div class="hero-row">
@@ -940,7 +929,7 @@ ${site.bgImage ? `<style>:root{--bg-img:${cssUrl(site.bgImage)};--bg-blur:${Numb
   </header>
   ${site.showStats === false ? '' : '<section class="sec"><h2 class="sec-h">站点概览</h2><div class="stats" id="stats"></div></section>'}
   <div id="groups"></div>
-  <footer class="foot"><span id="styleName">${esc({ style1: 'Style 1', style2: 'Style 2', style3: 'Style 3', style4: 'Style 4' }[site.theme] || 'Style 1')}</span> · ${esc(site.footer || 'Worker + KV')} · <a href="/admin">管理</a></footer>
+  <footer class="foot">${esc(site.footer || 'Worker + KV')} · <a href="/admin">管理</a></footer>
 </main>
 <div class="fab">
   <button id="editBtn" type="button" title="${canEdit ? '编辑模式' : '登录后才能编辑'}" aria-label="编辑"><span class="ic">✎</span><span class="lbl">编辑</span></button>
@@ -986,7 +975,6 @@ ${site.bgImage ? `<style>:root{--bg-img:${cssUrl(site.bgImage)};--bg-blur:${Numb
     <div class="f">
       <div class="sl"><span>模糊</span><input type="range" id="bg-blur" min="0" max="24" step="1" value="0"><b id="v-blur">0px</b></div>
       <div class="sl"><span>压暗</span><input type="range" id="bg-dim" min="0" max="85" step="5" value="35"><b id="v-dim">35%</b></div>
-      <div class="sl"><span>主题色</span><input type="range" id="bg-tint" min="0" max="100" step="5" value="30"><b id="v-tint">30%</b></div>
     </div>
     <div class="f"><label>渐变预设（不占用存储）</label><div class="grads" id="bg-grads"></div></div>
     <div class="acts">

@@ -4,15 +4,13 @@
 export const DEFAULT_SITE = {
   title: 'Sun-Panel',
   desc: '我的导航站 · Cloudflare Worker + KV',
-  theme: 'style1',
   footer: 'Worker + KV',
   showStats: true,
   // 背景：bgImage 可为 http(s) 外链、data:image/jpeg;base64 或 CSS 渐变；
-  // bgBlur 高斯模糊像素，bgDim 压暗百分比，bgTint 主题渐变覆盖百分比
+  // bgBlur 高斯模糊像素，bgDim 压暗百分比
   bgImage: '',
   bgBlur: 0,
   bgDim: 35,
-  bgTint: 30,
   groupOrder: ['APP', '工具', '娱乐'],
   apps: [
     { id: 'sunpanel', name: 'Sun-Panel', url: 'https://github.com/naiba/nav', icon: 'S', color: '#2563eb', group: 'APP', desc: '开源导航面板' },
@@ -65,13 +63,11 @@ export function normalizeSite(input) {
   return {
     title: String(base.title || 'Sun-Panel').slice(0, 60),
     desc: String(base.desc || '').slice(0, 120),
-    theme: ['style1', 'style2', 'style3', 'style4'].includes(base.theme) ? base.theme : 'style1',
     footer: String(base.footer || '').slice(0, 80),
     showStats: base.showStats !== false,
     bgImage: cleanBgImage(base.bgImage),
     bgBlur: clampNum(base.bgBlur, 0, 0, 24),
     bgDim: clampNum(base.bgDim, 35, 0, 85),
-    bgTint: clampNum(base.bgTint, 30, 0, 100),
     groupOrder: Array.isArray(base.groupOrder) ? base.groupOrder.map((g) => String(g)).slice(0, 20) : [],
     apps: (Array.isArray(base.apps) ? base.apps : []).map((a, i) => ({
       id: String(a.id || 'app-' + i),

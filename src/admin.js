@@ -168,7 +168,6 @@ const ADMIN_JS = `
     if (!el) return;
     if (isCheck) { el.checked = S[field] !== false; }
     else if (field === 'groupOrder') { el.value = (S.groupOrder || []).join(', '); }
-    else if (field === 'theme') { el.value = S.theme || 'style1'; }
     else { el.value = S[field] || ''; }
     el.addEventListener('change', function(){
       if (isCheck) S[field] = el.checked;
@@ -180,7 +179,6 @@ const ADMIN_JS = `
   bind('f-title', 'title');
   bind('f-desc', 'desc');
   bind('f-footer', 'footer');
-  bind('f-theme', 'theme');
   bind('f-groups', 'groupOrder');
   bind('f-stats', 'showStats', true);
 
@@ -231,7 +229,6 @@ const ADMIN_JS = `
       document.getElementById('f-title').value = obj.title || '';
       document.getElementById('f-desc').value = obj.desc || '';
       document.getElementById('f-footer').value = obj.footer || '';
-      document.getElementById('f-theme').value = obj.theme || 'style1';
       document.getElementById('f-groups').value = (obj.groupOrder || []).join(', ');
       document.getElementById('f-stats').checked = obj.showStats !== false;
       render(); markDirty(); toast('已应用到编辑器，记得点保存');
@@ -298,14 +295,6 @@ export function renderAdmin({ site }) {
     <div class="grid2">
       <label>站点标题<input type="text" id="f-title" maxlength="60"></label>
       <label>副标题<input type="text" id="f-desc" maxlength="120"></label>
-      <label>配色风格
-        <select id="f-theme">
-          <option value="style1">Style 1 · 深蓝 / 品红</option>
-          <option value="style2">Style 2 · 墨绿 / 青</option>
-          <option value="style3">Style 3 · 暮紫 / 橙</option>
-          <option value="style4">Style 4 · 夜蓝 / 靛</option>
-        </select>
-      </label>
       <label>页脚文字<input type="text" id="f-footer" maxlength="80"></label>
       <label>分组顺序（逗号分隔）<input type="text" id="f-groups" placeholder="APP, 工具, 娱乐"></label>
       <label style="display:flex;align-items:center;gap:8px;height:36px;margin-top:18px">
