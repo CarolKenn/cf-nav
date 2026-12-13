@@ -83,6 +83,7 @@ npm run deploy
 
 不想用 Cloudflare 也行：同一份 Worker 代码能在容器里跑，KV 换成 `/data/kv.json` 一个文件。
 镜像由 GitHub Actions 自动构建推送到 GHCR，多架构（amd64 / arm64），x86 服务器和 ARM 的 NAS 都能拉。
+包是 Public 的，**不需要 docker login**。
 
 ```bash
 docker run -d --name cf-nav \
@@ -114,8 +115,15 @@ push 到 main 后 `.github/workflows/docker.yml` 会重建并推 `latest`，进�
 
 > 镜像名必须是全小写：workflow 里用 `${GITHUB_REPOSITORY,,}` 自动转换，仓库叫 `CarolKenn/cf-nav`，镜像就是 `ghcr.io/carolkenn/cf-nav`。
 > 首次推送若报 `denied: permission_denied`，去仓库 Settings → Actions → General，把 Workflow permissions 改成 Read and write。
-> GHCR 包默认是**私有**的：想让别人（或自己不登录）直接 pull，去个人 / 仓库的 Packages → `cf-nav` → Package settings → Change visibility 改成 Public；
-> 保持私有也行，先 `docker login ghcr.io -u <用户名> -p <有 read:packages 权限的 token>`。
+> GHCR 包的可见性跟着仓库走：Actions 在**公开仓库**里推出来的包就是 **Public**，谁都能匿名 pull（本仓库即如此，`docker pull ghcr.io/carolkenn/cf-nav:latest` 不需要登录）。
+> 如果你的 fork 是私有仓库，包也会是私有的：去 Packages → `cf-nav` → Package settings → Change visibility 改成 Public，
+> 或者 `docker login ghcr.io -u <用户名> -p <有 read:packages 权限的 token>` 之后再拉。
+>
+> 想确认某个镜像能不能匿名拉，看这一步就够了（不需要 docker）：
+> ```bash
+> curl -s "https://ghcr.io/token?service=ghcr.io&scope=repository:carolkenn/cf-nav:pull" | grep -o '"token"'
+> ```
+> 私有包这里会返回 `DENIED`，公开包会返回一长串 token。（直接 `curl` manifest 拿到 401 是正常的，那只是 GHCR 的 token 握手。）
 
 ## 六、本地开发
 
