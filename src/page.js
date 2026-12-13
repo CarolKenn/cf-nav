@@ -222,24 +222,22 @@ body{
 .intro{max-width:520px;margin:0 auto;text-align:center;font-size:13px;color:var(--muted);padding:20px 0}
 .intro a{color:#9ec1ff}
 
-.foot{margin-top:40px;font-size:11px;color:var(--muted2);text-align:left}
-.foot a{color:var(--muted);text-decoration:none}
-.foot a:hover{color:#fff;text-decoration:underline}
-
-.fab{position:fixed;right:18px;bottom:18px;display:flex;flex-direction:column;align-items:flex-end;gap:10px;z-index:20}
-.fab button,.fab a{display:inline-flex;align-items:center;justify-content:center;gap:7px;
-  height:42px;padding:0 15px;border-radius:13px;cursor:pointer;color:#fff;font:inherit;
-  font-size:13.5px;font-weight:600;line-height:1;text-decoration:none;letter-spacing:.01em;
-  background:rgba(8,10,22,.74);border:1px solid rgba(255,255,255,.22);
-  -webkit-backdrop-filter:blur(12px);backdrop-filter:blur(12px);
-  box-shadow:0 8px 22px rgba(0,0,0,.34);transition:transform .18s,background .18s,border-color .18s,box-shadow .18s}
-.fab button:hover,.fab a:hover{background:rgba(255,255,255,.2);border-color:rgba(255,255,255,.42);transform:translateY(-1px)}
-.fab .ic{font-size:15px;line-height:1;display:block}
-@media (max-width:600px){ .fab{right:12px;bottom:12px;gap:8px} .fab button,.fab a{height:40px;padding:0 13px;font-size:13px} }
-#editBtn{background:linear-gradient(135deg,#4f7dff,#ff5fb4);border-color:transparent;
-  box-shadow:0 10px 26px rgba(79,125,255,.38)}
-#editBtn:hover{filter:brightness(1.08);background:linear-gradient(135deg,#4f7dff,#ff5fb4)}
-#editBtn.on{background:linear-gradient(135deg,#22c55e,#0ea5e9);box-shadow:0 10px 26px rgba(34,197,94,.42)}
+/* 右下角：只有两枚小图标（设置 / 编辑），不带文字 */
+.fab{position:fixed;right:16px;bottom:16px;display:flex;align-items:center;gap:8px;z-index:20}
+.fab button,.fab a{width:36px;height:36px;padding:0;border-radius:11px;display:grid;place-items:center;
+  color:rgba(255,255,255,.82);font:inherit;font-size:15px;line-height:1;cursor:pointer;text-decoration:none;
+  background:rgba(8,10,22,.58);border:1px solid rgba(255,255,255,.16);
+  -webkit-backdrop-filter:blur(10px);backdrop-filter:blur(10px);
+  box-shadow:0 4px 14px rgba(0,0,0,.26);
+  transition:transform .16s,background .16s,border-color .16s,color .16s,box-shadow .16s}
+.fab button:hover,.fab a:hover{color:#fff;background:rgba(255,255,255,.18);border-color:rgba(255,255,255,.4);transform:translateY(-2px)}
+.fab .ic{display:block;line-height:1}
+#editBtn{color:#fff;background:linear-gradient(135deg,rgba(79,125,255,.92),rgba(255,95,180,.92));
+  border-color:rgba(255,255,255,.22);box-shadow:0 6px 16px rgba(79,125,255,.32)}
+#editBtn:hover{filter:brightness(1.1);transform:translateY(-2px)}
+#editBtn.on{background:linear-gradient(135deg,rgba(34,197,94,.92),rgba(14,165,233,.92));
+  box-shadow:0 6px 16px rgba(34,197,94,.36)}
+@media (max-width:600px){ .fab{right:12px;bottom:12px;gap:7px} .fab button,.fab a{width:34px;height:34px;border-radius:10px} }
 
 @media (max-width:600px){
   .wrap{padding:34px 16px 88px}
@@ -250,7 +248,6 @@ body{
   .app.add .plus{width:40px;height:40px;flex:0 0 40px;border-radius:12px}
   .app .ops{right:calc(50% - 29px)}
   .app .nm{font-size:10.5px}
-  .foot{text-align:center}
 }
 @media (prefers-reduced-motion:reduce){
   .blob{animation:none}
@@ -548,10 +545,9 @@ const CLIENT_JS = `
     if (editBtn) {
       editBtn.classList.toggle('on', state.editing);
       var ic = editBtn.querySelector('.ic');
-      var lb = editBtn.querySelector('.lbl');
       if (ic) ic.textContent = state.editing ? '\u2713' : '\u270e';
-      if (lb) lb.textContent = state.editing ? '完成' : '编辑';
       editBtn.title = state.editing ? '退出编辑' : (canEdit ? '编辑模式' : '登录后才能编辑');
+      editBtn.setAttribute('aria-label', state.editing ? '退出编辑' : '编辑模式');
     }
     if (!state.editing) closeSheet();
     render();
@@ -929,11 +925,10 @@ ${site.bgImage ? `<style>:root{--bg-img:${cssUrl(site.bgImage)};--bg-blur:${Numb
   </header>
   ${site.showStats === false ? '' : '<section class="sec"><h2 class="sec-h">站点概览</h2><div class="stats" id="stats"></div></section>'}
   <div id="groups"></div>
-  <footer class="foot">${esc(site.footer || 'Worker + KV')} · <a href="/admin">管理</a></footer>
 </main>
 <div class="fab">
-  <button id="editBtn" type="button" title="${canEdit ? '编辑模式' : '登录后才能编辑'}" aria-label="编辑"><span class="ic">✎</span><span class="lbl">编辑</span></button>
-  ${canEdit ? '<a href="/admin" title="后台设置" aria-label="后台设置"><span class="ic">⚙</span><span class="lbl">后台</span></a>' : ''}
+  ${canEdit ? '<a href="/admin" title="后台设置" aria-label="后台设置"><span class="ic">\u2699</span></a>' : ''}
+  <button id="editBtn" type="button" title="${canEdit ? '编辑模式' : '登录后才能编辑'}" aria-label="编辑模式"><span class="ic">\u270e</span></button>
 </div>
 
 <div class="sheet" id="sheet" role="dialog" aria-modal="true">

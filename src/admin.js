@@ -192,7 +192,6 @@ const ADMIN_JS = `
   }
   bind('f-title', 'title');
   bind('f-desc', 'desc');
-  bind('f-footer', 'footer');
   bind('f-groups', 'groupOrder');
   bind('f-stats', 'showStats', true);
 
@@ -368,7 +367,6 @@ const ADMIN_JS = `
       window.__EDIT__ = obj;
       document.getElementById('f-title').value = obj.title || '';
       document.getElementById('f-desc').value = obj.desc || '';
-      document.getElementById('f-footer').value = obj.footer || '';
       document.getElementById('f-groups').value = (obj.groupOrder || []).join(', ');
       document.getElementById('f-stats').checked = obj.showStats !== false;
       render(); markDirty(); toast('已应用到编辑器，记得点保存');
@@ -436,7 +434,6 @@ export function renderAdmin({ site, backup = {} }) {
     <div class="grid2">
       <label>站点标题<input type="text" id="f-title" maxlength="60"></label>
       <label>副标题<input type="text" id="f-desc" maxlength="120"></label>
-      <label>页脚文字<input type="text" id="f-footer" maxlength="80"></label>
       <label>分组顺序（逗号分隔）<input type="text" id="f-groups" placeholder="APP, 工具, 娱乐"></label>
       <label style="display:flex;align-items:center;gap:8px;height:36px;margin-top:18px">
         <input type="checkbox" id="f-stats" style="width:16px;height:16px;margin:0">
