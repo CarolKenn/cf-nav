@@ -46,21 +46,48 @@ writeFileSync(join(root, 'preview-edit.html'), edit, 'utf8');
 
 /* 后台（同样打桩，避免静态打开时报错） */
 const adminStub = `<script>
-window.fetch = function(){
+window.fetch = function(url, opt){
+  if (/\\/api\\/admin\\/backup\\/run$/.test(url)) {
+    return Promise.resolve({ ok:true, json:function(){
+      return Promise.resolve({ ok:true, file:'cf-nav-20261213-095622.json', size:184320,
+        backup:{ url:'https://dav.jianguoyun.com/dav', dir:'cf-nav', username:'me@example.com',
+        hasPassword:true, keep:7, autoDays:1, lastRun:Date.now(), lastResult:'ok',
+        lastFile:'cf-nav-20261213-095622.json', configured:true } });
+    }});
+  }
   return Promise.resolve({ ok:true, json:function(){ return Promise.resolve({ ok:true }); } });
 };
 </script>`;
-const admin = renderAdmin({ site: DEFAULT_SITE }).replace('<script>window.__EDIT__', `${adminStub}<script>window.__EDIT__`);
+const demoBackup = {
+  url: 'https://dav.jianguoyun.com/dav',
+  dir: 'cf-nav',
+  username: 'me@example.com',
+  hasPassword: true,
+  keep: 7,
+  autoDays: 1,
+  lastRun: Date.now() - 3600_000,
+  lastResult: 'ok',
+  lastFile: 'cf-nav-20261213-095622.json',
+  configured: true,
+};
+const admin = renderAdmin({ site: DEFAULT_SITE, backup: demoBackup }).replace(
+  '<script>window.__EDIT__',
+  `${adminStub}<script>window.__EDIT__`
+);
 writeFileSync(join(root, 'preview-admin.html'), admin, 'utf8');
 
-/* 未配置 ADMIN_PASSWORD 时的引导页 */
+/* 未配置 ADMIN_PASSWORD 时的引导页（Workers / Docker 两种） */
 const setup = renderSetup({ workerName: 'cf-nav-demo', host: 'cf-nav-demo.example.workers.dev' }).replace(
   'href="https://dash.cloudflare.com/"',
   'href="#"'
 );
 writeFileSync(join(root, 'preview-setup.html'), setup, 'utf8');
 
+const setupDocker = renderSetup({ runtime: 'docker', host: 'localhost:8787' });
+writeFileSync(join(root, 'preview-setup-docker.html'), setupDocker, 'utf8');
+
 console.log('preview → preview.html', `${(home.length / 1024).toFixed(1)} KB`);
 console.log('preview → preview-edit.html', `${(edit.length / 1024).toFixed(1)} KB`);
 console.log('preview → preview-admin.html', `${(admin.length / 1024).toFixed(1)} KB`);
 console.log('preview → preview-setup.html', `${(setup.length / 1024).toFixed(1)} KB`);
+console.log('preview → preview-setup-docker.html', `${(setupDocker.length / 1024).toFixed(1)} KB`);

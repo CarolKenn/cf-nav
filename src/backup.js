@@ -1,0 +1,275 @@
+// WebDAV 备份：把 KV 里的站点数据打包成 JSON，上传到用户自己的 WebDAV 目录
+// 只用标准 fetch（MKCOL / PUT / PROPFIND / DELETE），Workers 和 Docker 两种运行时通用。
+
+import { DEFAULT_SITE, normalizeSite } from './defaults.js';
+
+const CFG_KEY = 'backup';
+const SITE_KEY = 'site';
+const STATS_KEY = 'stats';
+const NAME_RE = /^cf-nav-\d{8}-\d{6}\.json$/;
+
+export const DEFAULT_BACKUP = {
+  url: '', // WebDAV 根地址，如 https://dav.jianguoyun.com/dav
+  dir: '', // 相对 url 的子目录，如 nav-backup（可留空，写到根）
+  username: '',
+  password: '',
+  keep: 7, // 远端保留份数
+  autoDays: 0, // 0 = 关闭自动备份；1 = 每天；7 = 每周
+  lastRun: 0,
+  lastResult: '',
+  lastFile: '',
+};
+
+function clampInt(v, fallback, min, max) {
+  const n = Math.trunc(Number(v));
+  return Number.isFinite(n) ? Math.min(max, Math.max(min, n)) : fallback;
+}
+
+export function normalizeBackup(input) {
+  const b = input && typeof input === 'object' ? input : {};
+  const url = String(b.url || '').trim().slice(0, 500);
+  return {
+    url: /^https?:\/\/[^\s"'<>]+$/i.test(url) ? url : '',
+    dir: String(b.dir || '')
+      .trim()
+      .replace(/^\/+|\/+$/g, '')
+      .slice(0, 200),
+    username: String(b.username || '').trim().slice(0, 200),
+    password: String(b.password || '').slice(0, 400),
+    keep: clampInt(b.keep, DEFAULT_BACKUP.keep, 1, 50),
+    autoDays: clampInt(b.autoDays, 0, 0, 30),
+    lastRun: Number(b.lastRun) || 0,
+    lastResult: String(b.lastResult || '').slice(0, 200),
+    lastFile: String(b.lastFile || '').slice(0, 200),
+  };
+}
+
+/* ───────────────────────── 配置读写 ───────────────────────── */
+
+export async function loadBackup(env) {
+  if (!env.NAV) return { ...DEFAULT_BACKUP };
+  try {
+    const raw = await env.NAV.get(CFG_KEY);
+    if (!raw) return { ...DEFAULT_BACKUP };
+    return normalizeBackup(JSON.parse(raw));
+  } catch {
+    return { ...DEFAULT_BACKUP };
+  }
+}
+
+/** patch.password 不传（undefined）= 保留原密码；传空串 = 清空 */
+export async function saveBackup(env, patch = {}) {
+  const cur = await loadBackup(env);
+  const merged = { ...cur, ...patch };
+  if (patch.password === undefined) merged.password = cur.password;
+  else if (!String(patch.password)) merged.password = '';
+  const cfg = normalizeBackup(merged);
+  if (env.NAV) await env.NAV.put(CFG_KEY, JSON.stringify(cfg));
+  return cfg;
+}
+
+/** 返回给浏览器的版本：永远不带密码原文 */
+export function publicBackup(cfg) {
+  return {
+    url: cfg.url,
+    dir: cfg.dir,
+    username: cfg.username,
+    hasPassword: !!cfg.password,
+    keep: cfg.keep,
+    autoDays: cfg.autoDays,
+    lastRun: cfg.lastRun,
+    lastResult: cfg.lastResult,
+    lastFile: cfg.lastFile,
+    configured: !!cfg.url,
+  };
+}
+
+/* ───────────────────────── WebDAV 基础操作 ───────────────────────── */
+
+function b64utf8(str) {
+  const bytes = new TextEncoder().encode(str);
+  let bin = '';
+  for (const b of bytes) bin += String.fromCharCode(b);
+  return btoa(bin);
+}
+
+function headers(cfg, extra = {}) {
+  const h = { ...extra };
+  if (cfg.username || cfg.password) h.authorization = 'Basic ' + b64utf8(`${cfg.username}:${cfg.password}`);
+  return h;
+}
+
+function baseUrl(cfg) {
+  return cfg.url.replace(/\/+$/, '');
+}
+
+/** 拼接远端文件地址；dir 的每一段单独转义，文件名也转义 */
+function fileUrl(cfg, name) {
+  const segs = (cfg.dir || '').split('/').filter(Boolean).map(encodeURIComponent);
+  return baseUrl(cfg) + '/' + [...segs, encodeURIComponent(name)].join('/');
+}
+
+async function ensureDir(cfg) {
+  if (!cfg.dir) return;
+  let path = baseUrl(cfg);
+  for (const seg of cfg.dir.split('/').filter(Boolean)) {
+    path += '/' + encodeURIComponent(seg);
+    const res = await fetch(path, { method: 'MKCOL', headers: headers(cfg) });
+    // 405 = 已存在；403/409 = 多半也是已存在，真正的错误留给后面的 PUT 报
+    if (res.status >= 400 && ![403, 405, 409].includes(res.status)) {
+      throw new Error(`创建远端目录失败（HTTP ${res.status}）`);
+    }
+  }
+}
+
+function stamp(d = new Date()) {
+  const s = d.toISOString().replace(/[-:]/g, '').replace('T', '-');
+  return s.slice(0, 15); // 20261213-095622
+}
+
+function pickHref(block) {
+  const m = block.match(/<[a-z0-9]*:?href[^>]*>([\s\S]*?)<\/[a-z0-9]*:?href>/i);
+  return m ? decodeXml(m[1]).trim() : '';
+}
+
+function decodeXml(s) {
+  return String(s)
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&quot;/g, '"')
+    .replace(/&apos;/g, "'")
+    .replace(/&#(\d+);/g, (_, n) => String.fromCharCode(Number(n)))
+    .replace(/&amp;/g, '&');
+}
+
+function pickNum(block, tag) {
+  const m = block.match(new RegExp(`<[a-z0-9]*:?${tag}[^>]*>([^<]*)<`, 'i'));
+  return m ? Number(m[1]) || 0 : 0;
+}
+
+/** 列出远端目录里的备份文件，按时间倒序 */
+export async function listRemote(cfg) {
+  if (!cfg.url) throw new Error('还没配置 WebDAV 地址');
+  const res = await fetch(baseUrl(cfg) + (cfg.dir ? '/' + cfg.dir.split('/').map(encodeURIComponent).join('/') : '') + '/', {
+    method: 'PROPFIND',
+    headers: headers(cfg, { depth: '1', 'content-type': 'application/xml; charset=utf-8' }),
+    body: '<?xml version="1.0" encoding="utf-8"?><d:propfind xmlns:d="DAV:"><d:prop><d:getcontentlength/><d:getlastmodified/></d:prop></d:propfind>',
+  });
+  if (res.status === 401) throw new Error('WebDAV 认证失败（401），请检查用户名和密码');
+  if (res.status === 404) return [];
+  if (!res.ok && res.status !== 207) throw new Error(`列取远端目录失败（HTTP ${res.status}）`);
+
+  const xml = await res.text();
+  const files = [];
+  for (const block of xml.split(/<[a-z0-9]*:?response[\s>]/i).slice(1)) {
+    const href = pickHref(block);
+    if (!href) continue;
+    const name = decodeURIComponent(href.split('/').filter(Boolean).pop() || '');
+    if (!NAME_RE.test(name)) continue;
+    files.push({ name, size: pickNum(block, 'getcontentlength'), modified: pickNum(block, 'getlastmodified') });
+  }
+  return files.sort((a, b) => (a.name < b.name ? 1 : -1));
+}
+
+/* ───────────────────────── 备份 / 恢复 ───────────────────────── */
+
+export async function backupNow(env) {
+  const cfg = await loadBackup(env);
+  if (!cfg.url) throw new Error('还没配置 WebDAV 地址');
+  if (!env.NAV) throw new Error('没有绑定 KV，没东西可备份');
+
+  const rawSite = await env.NAV.get(SITE_KEY);
+  const rawStats = await env.NAV.get(STATS_KEY);
+  const site = rawSite ? normalizeSite(JSON.parse(rawSite)) : DEFAULT_SITE;
+
+  const name = `cf-nav-${stamp()}.json`;
+  const payload = {
+    app: 'cf-nav',
+    version: 1,
+    exportedAt: new Date().toISOString(),
+    site,
+    stats: rawStats ? JSON.parse(rawStats) : null,
+  };
+  const body = JSON.stringify(payload, null, 2);
+
+  await ensureDir(cfg);
+  const res = await fetch(fileUrl(cfg, name), {
+    method: 'PUT',
+    headers: headers(cfg, { 'content-type': 'application/json; charset=utf-8' }),
+    body,
+  });
+  if (res.status === 401) throw new Error('WebDAV 认证失败（401），请检查用户名和密码');
+  if (res.status === 403) throw new Error('WebDAV 拒绝写入（403），检查账号是否有该目录的写权限');
+  if (!res.ok) throw new Error(`上传失败（HTTP ${res.status}）`);
+
+  // 清理超出保留份数的旧备份（只删自己命名的文件）
+  let pruned = 0;
+  try {
+    const files = await listRemote(cfg);
+    for (const f of files.slice(cfg.keep)) {
+      const r = await fetch(fileUrl(cfg, f.name), { method: 'DELETE', headers: headers(cfg) });
+      if (r.ok || r.status === 404) pruned++;
+    }
+  } catch {
+    /* 清理失败不影响备份本身 */
+  }
+
+  await saveBackup(env, {
+    lastRun: Date.now(),
+    lastResult: 'ok',
+    lastFile: name,
+    password: undefined,
+  });
+
+  return { file: name, size: body.length, pruned };
+}
+
+export async function restoreLatest(env) {
+  const cfg = await loadBackup(env);
+  if (!cfg.url) throw new Error('还没配置 WebDAV 地址');
+  if (!env.NAV) throw new Error('没有绑定 KV，无法恢复');
+
+  const files = await listRemote(cfg);
+  if (!files.length) throw new Error('远端没有找到备份文件');
+
+  const target = files[0].name;
+  const res = await fetch(fileUrl(cfg, target), { headers: headers(cfg) });
+  if (res.status === 401) throw new Error('WebDAV 认证失败（401），请检查用户名和密码');
+  if (!res.ok) throw new Error(`下载 ${target} 失败（HTTP ${res.status}）`);
+
+  let data;
+  try {
+    data = await res.json();
+  } catch {
+    throw new Error('备份文件不是合法 JSON');
+  }
+  const site = data && data.site ? normalizeSite(data.site) : null;
+  if (!site || !Array.isArray(data.site.apps)) throw new Error('备份文件里没有 apps 数组');
+
+  await env.NAV.put(SITE_KEY, JSON.stringify(site));
+  if (data.stats && typeof data.stats === 'object') {
+    await env.NAV.put(STATS_KEY, JSON.stringify(data.stats).slice(0, 200_000));
+  }
+
+  await saveBackup(env, { lastRun: Date.now(), lastResult: `restored:${target}`, password: undefined });
+  return { file: target, site };
+}
+
+/** 定时任务调用：到了设定的间隔才真正备份 */
+export async function autoBackupIfDue(env) {
+  const cfg = await loadBackup(env);
+  if (!cfg.url || !cfg.autoDays) return { skipped: 'disabled' };
+  const due = Date.now() - (cfg.lastRun || 0) >= cfg.autoDays * 86_400_000;
+  if (!due) return { skipped: 'not-due' };
+  try {
+    const out = await backupNow(env);
+    return { ok: true, ...out };
+  } catch (err) {
+    await saveBackup(env, {
+      lastRun: Date.now(),
+      lastResult: '失败：' + (err && err.message ? err.message : '未知错误'),
+      password: undefined,
+    }).catch(() => {});
+    return { ok: false, error: err && err.message };
+  }
+}

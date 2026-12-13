@@ -1,0 +1,23 @@
+# Docker Compose 示例
+# 用法：
+#   1) 改下面的 ADMIN_PASSWORD
+#   2) docker compose up -d
+#   3) 打开 http://<NAS/主机IP>:8787
+#
+# 想自己构建镜像（不拉 GHCR）就把 image 换成：
+#   build: .
+services:
+  cf-nav:
+    image: ghcr.io/carolkenn/cf-nav:latest
+    container_name: cf-nav
+    ports:
+      - "8787:8787"
+    environment:
+      # 后台登录密码，务必改掉
+      ADMIN_PASSWORD: "change-me-please"
+      # 可选：Cookie 签名密钥，不填就由密码派生
+      # SESSION_SECRET: "随便一串随机字符"
+    volumes:
+      # 数据就这一个文件：/data/kv.json
+      - ./data:/data
+    restart: unless-stopped

@@ -1,7 +1,10 @@
 node_modules/
 .dev.vars
 .wrangler/
+.wrangler-dry/
+data/
 preview.html
 preview-edit.html
 preview-admin.html
 preview-setup.html
+preview-setup-docker.html

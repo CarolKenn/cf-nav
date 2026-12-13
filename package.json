@@ -7,8 +7,15 @@
   "scripts": {
     "dev": "npx wrangler dev",
     "deploy": "npx wrangler deploy",
+    "start": "node server.mjs",
+    "docker:build": "docker build -t cf-nav .",
+    "docker:run": "docker run -d --name cf-nav -p 8787:8787 -e ADMIN_PASSWORD=nav-admin -v ./data:/data cf-nav",
     "preview": "node tools/build-preview.mjs",
-    "mock": "node tools/mock-server.mjs 8788"
+    "mock": "node tools/mock-server.mjs 8788",
+    "test:backup": "node tools/test-backup.mjs"
+  },
+  "engines": {
+    "node": ">=20"
   },
   "cloudflare": {
     "bindings": {

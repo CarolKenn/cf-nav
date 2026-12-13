@@ -1,6 +1,15 @@
 import { DEFAULT_SITE, normalizeSite } from './defaults.js';
 import { renderPage, renderMessage, renderSetup } from './page.js';
 import { renderAdmin, renderLogin } from './admin.js';
+import {
+  autoBackupIfDue,
+  backupNow,
+  listRemote,
+  loadBackup,
+  publicBackup,
+  restoreLatest,
+  saveBackup,
+} from './backup.js';
 
 const SITE_KEY = 'site';
 const STATS_KEY = 'stats';
@@ -50,6 +59,11 @@ export default {
       });
     }
   },
+
+  /* Cron Trigger：每天跑一次，只有开了「自动备份」且到点时才真正上传 */
+  async scheduled(event, env, ctx) {
+    ctx.waitUntil(autoBackupIfDue(env).catch(() => {}));
+  },
 };
 
 /* ───────────────────────────── 页面 ───────────────────────────── */
@@ -96,12 +110,14 @@ async function handleAdmin(request, env) {
     const url = new URL(request.url);
     const host = url.hostname;
     const workerName = host.endsWith('.workers.dev') ? host.split('.')[0] : '';
-    return new Response(renderSetup({ workerName, host }), { status: 503, headers: htmlHeaders() });
+    const runtime = env.__RUNTIME === 'docker' ? 'docker' : 'workers';
+    return new Response(renderSetup({ workerName, host, runtime }), { status: 503, headers: htmlHeaders() });
   }
   if (!authed) return new Response(renderLogin({ weak: env.ADMIN_PASSWORD === 'nav-admin' }), { headers: htmlHeaders() });
 
   const site = await loadSite(env);
-  return new Response(renderAdmin({ site }), { headers: htmlHeaders() });
+  const backup = publicBackup(await loadBackup(env));
+  return new Response(renderAdmin({ site, backup }), { headers: htmlHeaders() });
 }
 
 /* ───────────────────────────── API ───────────────────────────── */
@@ -147,6 +163,65 @@ async function handleApi(request, env, url, ctx) {
       const site = normalizeSite(body);
       await env.NAV.put(SITE_KEY, JSON.stringify(site));
       return json({ ok: true, site });
+    }
+  }
+
+  /* WebDAV 备份：配置读写 + 手动备份 / 恢复 / 列远端文件 */
+  if (path === '/api/admin/backup' || path.startsWith('/api/admin/backup/')) {
+    if (!(await isAuthed(request, env))) return json({ ok: false, error: '未登录' }, 401);
+    if (!env.NAV) return json({ ok: false, error: '未绑定 KV：请配置 [[kv_namespaces]] 并创建 NAV' }, 500);
+
+    if (path === '/api/admin/backup' && method === 'GET') {
+      return json({ ok: true, backup: publicBackup(await loadBackup(env)) });
+    }
+
+    if (path === '/api/admin/backup' && method === 'PUT') {
+      const body = await readJson(request);
+      // 三种情况：clearPassword 显式清空 / 留空表示不改 / 有值就更新
+      let password;
+      if (body.clearPassword) password = '';
+      else if (body.password === undefined || body.password === '') password = undefined;
+      else password = String(body.password);
+      const cfg = await saveBackup(env, {
+        url: body.url,
+        dir: body.dir,
+        username: body.username,
+        password,
+        keep: body.keep,
+        autoDays: body.autoDays,
+      });
+      return json({ ok: true, backup: publicBackup(cfg) });
+    }
+
+    if (path === '/api/admin/backup/run' && method === 'POST') {
+      try {
+        const out = await backupNow(env);
+        return json({ ok: true, ...out, backup: publicBackup(await loadBackup(env)) });
+      } catch (err) {
+        await saveBackup(env, { lastRun: Date.now(), lastResult: '失败：' + err.message, password: undefined }).catch(
+          () => {}
+        );
+        return json({ ok: false, error: err.message }, 400);
+      }
+    }
+
+    if (path === '/api/admin/backup/restore' && method === 'POST') {
+      try {
+        const out = await restoreLatest(env);
+        return json({ ok: true, file: out.file, site: out.site });
+      } catch (err) {
+        return json({ ok: false, error: err.message }, 400);
+      }
+    }
+
+    if (path === '/api/admin/backup/files' && method === 'GET') {
+      try {
+        const cfg = await loadBackup(env);
+        const files = await listRemote(cfg);
+        return json({ ok: true, files });
+      } catch (err) {
+        return json({ ok: false, error: err.message }, 400);
+      }
     }
   }
 

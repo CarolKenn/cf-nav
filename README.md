@@ -3,6 +3,8 @@
 一个 Sun-Panel 风格的导航首页：渐变光斑背景、实时时钟、搜索过滤、指标卡片、**无边框的纯图标宫格**，外加一个密码保护的后台。
 **代码跑在 Cloudflare Workers，数据存在 Cloudflare KV**，没有服务器、没有数据库、没有构建步骤。
 登录后可以**直接在首页改卡片**（新增 / 修改 / 删除），不用每次进后台。
+后台还能把数据**定时备份到自己的 WebDAV**（坚果云 / Nextcloud / 群晖 / Alist）。
+不想用 Cloudflare 也行：仓库带 `Dockerfile`，镜像由 Actions 构建推到 GHCR，`docker run` 一条命令就能跑起来。
 
 [![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/CarolKenn/cf-nav)
 
@@ -34,8 +36,11 @@
 | --- | --- | --- |
 | 新增 / 修改 / 删除某个网址 | 首页右下角 **✎** 进入编辑模式，点卡片直接改 | 不需要，存 KV 即时生效 |
 | 站点标题、页脚、批量排序 | 打开 `/admin` 后台改，点保存 | 不需要，存 KV 即时生效 |
+| 备份配置、立即备份 / 恢复 | `/admin` 底部「WebDAV 备份」卡片 | 不需要，配置存 KV |
 | 页面样式、交互、接口逻辑 | 在 GitHub 网页上直接编辑 `src/*.js` 并提交 | 自动部署，约 1 分钟 |
 | 本地改完再提交 | `git clone` → 改 → `git commit && git push` | 自动部署 |
+
+用 Docker 的：push 到 main 后 Actions 会重建镜像，容器里 `docker compose pull && docker compose up -d` 即可升级，`/data` 卷不动、数据不丢。
 
 改了前端代码后想先在本地看效果：`npm run preview` 生成 `preview.html`，双击打开即可（不用起服务）。
 
@@ -74,7 +79,41 @@ npm run deploy
 
 需要把这些命令压缩成一行：`npm i && npx wrangler secret put ADMIN_PASSWORD && npm run deploy`。
 
-## 五、本地开发
+## 五、Docker 部署（可选）
+
+不想用 Cloudflare 也行：同一份 Worker 代码能在容器里跑，KV 换成 `/data/kv.json` 一个文件。
+镜像由 GitHub Actions 自动构建推送到 GHCR，多架构（amd64 / arm64），x86 服务器和 ARM 的 NAS 都能拉。
+
+```bash
+docker run -d --name cf-nav \
+  -p 8787:8787 \
+  -e ADMIN_PASSWORD=换成你的密码 \
+  -v ./data:/data \
+  --restart unless-stopped \
+  ghcr.io/carolkenn/cf-nav:latest
+```
+
+或者用仓库里的 `docker-compose.yml`：先改掉里面的 `ADMIN_PASSWORD`，再 `docker compose up -d`。
+打开 `http://<主机IP>:8787` 就是导航页，`/admin` 是后台。
+
+| 项 | 说明 |
+| --- | --- |
+| 镜像 | `ghcr.io/carolkenn/cf-nav:latest`；另有 `:sha-ab12cd3`，打 tag 时还会出 `:v1.2.3` |
+| 端口 | 容器内固定 8787，宿主机映射随意；`PORT` 环境变量可改容器内端口 |
+| 数据 | 全部在 `/data/kv.json`，**务必挂卷**，否则删容器等于删数据 |
+| 变量 | `ADMIN_PASSWORD`（必填，不填会停在引导页）、`SESSION_SECRET`（可选，Cookie 签名密钥） |
+| 自动备份 | 容器内每 30 分钟查一次，后台填了「自动备份间隔」就会到点上传 |
+| 健康检查 | 镜像内置 `HEALTHCHECK` 打 `/healthz`，`docker ps` 里能看到 healthy |
+
+自己构建：`docker build -t cf-nav .`，或把 compose 里的 `image:` 换成 `build: .`。
+push 到 main 后 `.github/workflows/docker.yml` 会重建并推 `latest`，进度在仓库的 Actions 页。
+
+> 镜像名必须是全小写：workflow 里用 `${GITHUB_REPOSITORY,,}` 自动转换，仓库叫 `CarolKenn/cf-nav`，镜像就是 `ghcr.io/carolkenn/cf-nav`。
+> 首次推送若报 `denied: permission_denied`，去仓库 Settings → Actions → General，把 Workflow permissions 改成 Read and write。
+> GHCR 包默认是**私有**的：想让别人（或自己不登录）直接 pull，去个人 / 仓库的 Packages → `cf-nav` → Package settings → Change visibility 改成 Public；
+> 保持私有也行，先 `docker login ghcr.io -u <用户名> -p <有 read:packages 权限的 token>`。
+
+## 六、本地开发
 
 ```bash
 cp .dev.vars.example .dev.vars   # 里面写 ADMIN_PASSWORD=你的密码
@@ -87,14 +126,23 @@ npm run dev                      # http://localhost:8787（wrangler 模拟真 KV
 npm run mock                     # http://localhost:8788
 ```
 
-## 六、数据结构
+Docker 版可以本地直接跑：`PORT=8787 DATA_DIR=./data ADMIN_PASSWORD=nav-admin npm start`。
 
-KV 里只有两个键：
+备份功能自带一个端到端测试（起一个假 WebDAV 服务器，把备份 / 轮转 / 恢复 / 401·403 都过一遍，不需要联网）：
 
-| key     | 内容 |
-| ------- | ---- |
-| `site`  | 站点配置 + 应用列表（JSON） |
-| `stats` | 访问计数：`{ pv, hits: { appId: 次数 }, updated }` |
+```bash
+npm run test:backup
+```
+
+## 七、数据结构
+
+KV 里有三个键：
+
+| key      | 内容 |
+| -------- | ---- |
+| `site`   | 站点配置 + 应用列表（JSON） |
+| `stats`  | 访问计数：`{ pv, hits: { appId: 次数 }, updated }` |
+| `backup` | WebDAV 备份配置与上次结果（含密码，**不对外暴露**） |
 
 `site` 的结构：
 
@@ -128,7 +176,37 @@ KV 里只有两个键：
 npx wrangler kv key put --binding=NAV site --path=./site.json
 ```
 
-## 七、接口
+## 八、WebDAV 备份
+
+后台 `/admin` 里的「WebDAV 备份」卡片，可以把数据定时备份到坚果云 / Nextcloud / 群晖 / Alist / 自建 WebDAV 等任何标准 WebDAV 目录。
+
+| 字段 | 例子 | 说明 |
+| --- | --- | --- |
+| WebDAV 地址 | `https://dav.jianguoyun.com/dav` | 服务商给的根地址，别把文件名写进来 |
+| 子目录 | `cf-nav` | 相对上面的地址；不存在会自动 MKCOL 建；留空就写根目录 |
+| 用户名 / 密码 | 邮箱 / 应用密码 | 坚果云这类要在「账户信息 → 安全选项」生成**应用密码**，不能直接用登录密码 |
+| 远端保留份数 | `7` | 超出份数的旧备份自动删除（只删 `cf-nav-*.json` 这种自己命名的文件） |
+| 自动备份间隔 | `1` | 单位天，`0` 关闭 |
+
+三个动作：
+
+- **立即备份**：上传 `cf-nav-20261213-095622.json`（UTC 时间戳），内容是整份站点（标题、页脚、分组、应用列表、背景图）+ 访问计数
+- **用远端最新备份恢复**：下载最新那份覆盖 KV，会先弹确认；恢复完自动回首页
+- **查看远端文件**：PROPFIND 列一遍目录，确认是否真的传上去了
+
+自动备份怎么触发：
+
+- **Workers**：`wrangler.toml` 里 `[triggers] crons = ["0 3 * * *"]`，每天 03:00 UTC 触发一次，只有到了间隔才真的上传
+- **Docker**：容器内每 30 分钟检查一次，判断逻辑完全相同
+
+细节：
+
+- 密码只存在服务端 KV 的 `backup` 键，接口永不回传（只回 `hasPassword: true`）；后台密码框留空 = 不改密码，框下方「点此清除」可以清掉已存密码
+- 只用 `PUT / MKCOL / PROPFIND / DELETE` 四个标准方法，没有私有协议，所以 Alist、rclone serve webdav 这类都行
+- 恢复时连 `stats`（PV、点击次数）一起写回
+- 失败原因会留在卡片上一行红字：401 密码错、403 没写权限、目录创建失败、上传 HTTP 状态码等
+
+## 九、接口
 
 | 方法 | 路径 | 说明 |
 | --- | --- | --- |
@@ -141,10 +219,14 @@ npx wrangler kv key put --binding=NAV site --path=./site.json
 | POST | `/api/admin/apps` | 新增一条应用（需登录），body 同下面的字段 |
 | PATCH | `/api/admin/apps/:id` | 改一条应用的部分字段（需登录） |
 | DELETE | `/api/admin/apps/:id` | 删一条应用（需登录） |
+| GET/PUT | `/api/admin/backup` | 读取（密码不回传）/ 保存 WebDAV 配置（需登录） |
+| POST | `/api/admin/backup/run` | 立即备份，返回文件名与大小（需登录） |
+| POST | `/api/admin/backup/restore` | 用远端最新备份覆盖站点（需登录） |
+| GET | `/api/admin/backup/files` | 列远端备份文件（需登录） |
 | POST | `/api/hit` | `{id}` 记录点击；`{id:null}` 计一次 PV |
 | GET | `/healthz` | 健康检查，返回边缘节点 colo |
 
-## 八、实现要点
+## 十、实现要点
 
 - **零构建**：CSS/JS 以字符串内联在 `page.js` / `admin.js` 里，`wrangler deploy` 只打一个 ESM 入口，不用 Vite / webpack。
 - **无框架**：前台约 450 行原生 JS，负责时钟、搜索（名称/描述/分组/网址全匹配，`/` 聚焦，`Esc` 清空，`Enter` 打开第一个结果）、点击上报（`sendBeacon`）、以及首页的卡片增删改。
@@ -154,14 +236,20 @@ npx wrangler kv key put --binding=NAV site --path=./site.json
 - **鉴权**：HMAC-SHA256 签名的无状态 Cookie（`v1.<exp>.<sig>`），密钥由 `ADMIN_PASSWORD`（或单独的 `SESSION_SECRET`）派生，不落库；密码与签名比对都用定长逐字节比较。仍在用示例密码 `nav-admin` 时，登录页会给出警告。
 - **指标卡片**：应用数、分组数、PV 来自 KV；边缘节点取自 `request.cf.colo`；KV 读取耗时实测（`performance.now()`，亚毫秒精度）。
 - **安全头**：`nosniff`、`referrer-policy`、CSP（只允许 self + inline 样式脚本，图片放开任意 https 域名便于图标）。
+- **一套代码两种运行时**：`src/` 里只有 Web 标准 API（`fetch`、`Request`/`Response`、`crypto.subtle`、`TextEncoder`）。
+  `server.mjs` 把 Worker 的 `fetch` 入口挂到 Node 的 `http` 上，用 `kv.json` 顶替 KV，用 `setInterval` 顶替 Cron，
+  所以 Docker 版和 Workers 版的行为一致，没有第二套业务代码。
 
-## 九、注意事项
+## 十一、注意事项
 
 - **KV 是最终一致的**（同一键的写入跨区域生效约 60 秒）。后台改完立刻刷新其他区域的边缘节点可能看到旧内容，属正常现象；`/api/admin/site` 始终直读。
 - **计数是读-改-写**：高并发下 PV 可能有少量丢失。要精确计数请换 Durable Object（一个 DO 实例 + 一次写），其余代码不用动。
 - **免费额度**：KV 每天 10 万次读、1000 次写。每次页面访问会写 1 次 `stats`，个人导航站够用；流量大了可以把 `track()` 改成只上报应用点击。
 - **每个环境一套 KV**：按钮部署建的是你账号下的新 KV，与原作者的实例互不相干。
 - 后台没有内置限流，密码请设长一点；要更严格可以加 Cloudflare Access 或 Turnstile。
+- **Cron 需要重新部署才生效**：`wrangler.toml` 里新加的 `[triggers]` 要在下一次 deploy（或 Workers Builds 构建）后才挂上。
+- **WebDAV 密码在 KV 里是明文**：能读 KV 的人（你自己、以及给你 Cloudflare 账号的人）就能看到。建议给备份账号单独开一个应用密码，别用主账号密码。
+- **Docker 版没有多副本共享**：`kv.json` 是单文件，别开多个副本同时写；要横向扩容得换成真正的存储。
 
 ## 背景图片
 
@@ -187,14 +275,20 @@ npx wrangler kv key put --binding=NAV site --path=./site.json
 
 ```
 cf-nav/
-├─ wrangler.toml           # Worker 配置 + KV 绑定（id 由部署流程写回）
+├─ wrangler.toml           # Worker 配置 + KV 绑定 + 每日 Cron
+├─ server.mjs              # Docker / Node 运行入口（文件版 KV + 定时器）
+├─ Dockerfile              # node:22-alpine，无第三方依赖，非 root 运行
+├─ docker-compose.yml      # 一份能直接 up 的 compose 示例
+├─ .github/workflows/
+│  └─ docker.yml           # push main / tag → 构建 amd64+arm64 推到 GHCR
 ├─ src/
 │  ├─ index.js             # 入口：路由 / 鉴权 / KV 读写 / 访问统计
 │  ├─ page.js              # 前台页面（内联 CSS+JS，服务端渲染）
-│  ├─ admin.js             # 后台页面（登录 + 编辑器）
+│  ├─ admin.js             # 后台页面（登录 + 编辑器 + WebDAV 备份）
+│  ├─ backup.js            # WebDAV 备份：MKCOL/PUT/PROPFIND/DELETE + 轮转保留
 │  └─ defaults.js          # 默认站点数据（KV 为空时使用）
 └─ tools/
-   ├─ build-preview.mjs    # 生成静态预览 preview.html / preview-admin.html
+   ├─ build-preview.mjs    # 生成静态预览 preview*.html
    └─ mock-server.mjs      # 本地无 wrangler 运行（内存 KV）
 ```
 

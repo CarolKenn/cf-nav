@@ -1004,8 +1004,68 @@ a{display:inline-block;margin-top:18px;color:#9ec1ff;font-size:13px}</style></he
 }
 
 /* 没有配置 ADMIN_PASSWORD 时的引导页：直接给出可照着点的步骤，而不是只丢一条命令 */
-export function renderSetup({ workerName = '', host = '', hasDefaultPwd = false } = {}) {
+export function renderSetup({ workerName = '', host = '', hasDefaultPwd = false, runtime = 'workers' } = {}) {
   const name = workerName || 'cf-nav';
+  const docker = runtime === 'docker';
+
+  const head = docker
+    ? `<h1>给容器加一个后台密码</h1>
+  <p class="lead">站点已经跑起来了，但容器里没有 <code>ADMIN_PASSWORD</code> 环境变量，所以后台进不去。
+  加上它、重启容器就正常了。</p>`
+    : `<h1>给 Worker 设一个后台密码</h1>
+  <p class="lead">站点已经跑起来了。后台需要 <code>ADMIN_PASSWORD</code> 这个 Secret 才能登录，
+  而现在 Worker 里读不到它 —— 通常是部署时那一栏留空了。设好之后本页即可正常登录。</p>`;
+
+  const steps = docker
+    ? `<ol>
+    <li><b>停掉当前容器</b><span><code>docker stop cf-nav && docker rm cf-nav</code></span></li>
+    <li><b>带环境变量重新启动</b><span>在 <code>docker run</code> 或 compose 里加 <code>-e ADMIN_PASSWORD=你的密码</code></span></li>
+    <li><b>回到本页刷新</b><span>容器起来后重新打开 <code>/admin</code> 即可登录</span></li>
+  </ol>
+
+  <p class="note"><b>数据放在哪：</b>容器里的 KV 落在 <code>/data/kv.json</code>，
+  记得挂卷 <code>-v ./data:/data</code>，否则删容器等于删数据。</p>
+
+  <details>
+    <summary>docker compose 写法</summary>
+    <pre>services:
+  cf-nav:
+    image: ghcr.io/carolkenn/cf-nav:latest
+    ports: ["8787:8787"]
+    environment:
+      - ADMIN_PASSWORD=换成你的密码
+    volumes:
+      - ./data:/data
+    restart: unless-stopped</pre>
+  </details>`
+    : `<ol>
+    <li><b>打开 Cloudflare 面板</b><span>Workers &amp; Pages → 点你的 Worker：<code>${esc(name)}</code></span></li>
+    <li><b>进 Settings → Variables and Secrets</b><span>中文界面叫「设置 → 变量和密钥」，位置在 Worker 详情页顶部</span></li>
+    <li><b>点 Add 新增一条</b><span>Type 选 <code>Secret</code>，Name 填 <code>ADMIN_PASSWORD</code>，Value 填你想用的密码，保存</span></li>
+    <li><b>回到本页刷新</b><span>保存会自动生成新版本，等 5~10 秒后重新打开 <code>/admin</code> 就能登录了</span></li>
+  </ol>
+
+  <p class="note"><b>别填错地方：</b>Workers Builds 里的「构建变量（Build variables）」只在构建阶段可见，
+  Worker 运行时读不到，填在那里仍然会看到这个页面。要加在 Worker 自己的 Variables and Secrets 里。</p>
+
+  <details>
+    <summary>或者用命令行（已装 Node 的话）</summary>
+    <pre>cd cf-nav
+npx wrangler secret put ADMIN_PASSWORD
+# 回车后粘贴密码，看到 Success 即生效</pre>
+  </details>`;
+
+  const acts = docker
+    ? `<div class="acts">
+    <a class="btn primary" href="/admin">重新打开后台</a>
+    <a class="btn" href="/">返回首页</a>
+  </div>`
+    : `<div class="acts">
+    <a class="btn primary" href="/admin">重新打开后台</a>
+    <a class="btn" href="https://dash.cloudflare.com/" target="_blank" rel="noopener">打开 Cloudflare 面板</a>
+    <a class="btn" href="/">返回首页</a>
+  </div>`;
+
   return `<!DOCTYPE html><html lang="zh-CN"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>还需一步 · 设置后台密码</title>
@@ -1057,32 +1117,11 @@ box-shadow:0 8px 22px rgba(90,110,255,.32)}
 <body>
 <div class="card">
   <span class="badge">● 只差最后一步</span>
-  <h1>给 Worker 设一个后台密码</h1>
-  <p class="lead">站点已经跑起来了。后台需要 <code>ADMIN_PASSWORD</code> 这个 Secret 才能登录，
-  而现在 Worker 里读不到它 —— 通常是部署时那一栏留空了。设好之后本页即可正常登录。</p>
+  ${head}
 
-  <ol>
-    <li><b>打开 Cloudflare 面板</b><span>Workers &amp; Pages → 点你的 Worker：<code>${esc(name)}</code></span></li>
-    <li><b>进 Settings → Variables and Secrets</b><span>中文界面叫「设置 → 变量和密钥」，位置在 Worker 详情页顶部</span></li>
-    <li><b>点 Add 新增一条</b><span>Type 选 <code>Secret</code>，Name 填 <code>ADMIN_PASSWORD</code>，Value 填你想用的密码，保存</span></li>
-    <li><b>回到本页刷新</b><span>保存会自动生成新版本，等 5~10 秒后重新打开 <code>/admin</code> 就能登录了</span></li>
-  </ol>
+  ${steps}
 
-  <p class="note"><b>别填错地方：</b>Workers Builds 里的「构建变量（Build variables）」只在构建阶段可见，
-  Worker 运行时读不到，填在那里仍然会看到这个页面。要加在 Worker 自己的 Variables and Secrets 里。</p>
-
-  <details>
-    <summary>或者用命令行（已装 Node 的话）</summary>
-    <pre>cd cf-nav
-npx wrangler secret put ADMIN_PASSWORD
-# 回车后粘贴密码，看到 Success 即生效</pre>
-  </details>
-
-  <div class="acts">
-    <a class="btn primary" href="/admin">重新打开后台</a>
-    <a class="btn" href="https://dash.cloudflare.com/" target="_blank" rel="noopener">打开 Cloudflare 面板</a>
-    <a class="btn" href="/">返回首页</a>
-  </div>
+  ${acts}
   ${host ? `<div class="host">当前地址：${esc(host)}</div>` : ''}
 </div>
 </body></html>`;

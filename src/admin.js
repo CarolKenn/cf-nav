@@ -73,6 +73,20 @@ font-size:12.5px;transition:.24s;z-index:20}
 #toast.on{opacity:1;transform:translate(-50%,0)}
 .dirty{width:7px;height:7px;border-radius:50%;background:#ffd166;display:none;margin-right:2px}
 .dirty.on{display:inline-block}
+.btnrow{display:flex;flex-wrap:wrap;gap:8px;margin-top:2px}
+.bstat{margin-top:12px;font-size:12px;color:var(--muted);line-height:1.75;min-height:16px;word-break:break-all}
+.bstat b{color:#fff;font-weight:600}
+.bstat .bad{color:#ff9db0}
+.filelist{margin-top:10px;display:none;flex-direction:column;gap:6px;max-height:240px;overflow:auto}
+.filelist.on{display:flex}
+.filelist .f{display:flex;justify-content:space-between;gap:10px;font-size:12px;padding:7px 10px;border-radius:8px;
+background:rgba(255,255,255,.05);border:1px solid rgba(255,255,255,.07)}
+.filelist .f span:last-child{color:var(--muted2);white-space:nowrap}
+input[type=number]{width:100%;margin-top:6px;height:36px;padding:0 10px;border-radius:9px;font:inherit;font-size:13px;
+color:#fff;background:rgba(255,255,255,.06);border:1px solid rgba(255,255,255,.13);outline:0}
+input[type=number]:focus{border-color:rgba(150,180,255,.6);background:rgba(255,255,255,.1)}
+.linkbtn{display:none;margin-top:5px;font-size:11.5px;color:#9ec1ff;cursor:pointer;user-select:none}
+.linkbtn:hover{text-decoration:underline}
 @media(max-width:760px){
   .row{grid-template-columns:34px 1fr 1fr;grid-auto-rows:auto}
   .rhead{display:none}
@@ -182,6 +196,132 @@ const ADMIN_JS = `
   bind('f-groups', 'groupOrder');
   bind('f-stats', 'showStats', true);
 
+  /* ───────────── WebDAV 备份 ───────────── */
+  var B = window.__BACKUP__ || {};
+  var $ = function(id){ return document.getElementById(id); };
+
+  function pad(n){ return n < 10 ? '0' + n : '' + n; }
+  function fmtTime(ts){
+    if (!ts) return '从未';
+    var d = new Date(ts);
+    return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate()) + ' '
+      + pad(d.getHours()) + ':' + pad(d.getMinutes());
+  }
+  function resultText(res){
+    if (!res) return '无记录';
+    if (res === 'ok') return '成功';
+    if (res.indexOf('restored:') === 0) return '已从 ' + res.slice(9) + ' 恢复';
+    return res;
+  }
+  function showBackup(cfg){
+    if (cfg) B = cfg;
+    if (!$('b-url')) return;
+    $('b-url').value = B.url || '';
+    $('b-dir').value = B.dir || '';
+    $('b-user').value = B.username || '';
+    $('b-pass').value = '';
+    $('b-pass').placeholder = B.hasPassword ? '留空表示不修改' : 'WebDAV 密码 / 应用专用密码';
+    $('b-clear').style.display = B.hasPassword ? 'inline-block' : 'none';
+    $('b-keep').value = B.keep || 7;
+    $('b-auto').value = B.autoDays || 0;
+    var tip = B.lastRun
+      ? '上次：' + fmtTime(B.lastRun) + ' · ' + resultText(B.lastResult)
+      : '还没有备份过';
+    var head = B.configured ? '' : '<span class="bad">还没填 WebDAV 地址</span> · ';
+    $('b-stat').innerHTML = head + esc(tip) + (B.lastFile ? ' · <b>' + esc(B.lastFile) + '</b>' : '');
+  }
+  showBackup();
+
+  function backupCall(url, opt, okMsg){
+    return fetch(url, opt || {})
+      .then(function(r){ return r.json().then(function(d){ return { ok: r.ok, d: d }; }); })
+      .then(function(res){
+        if (!res.ok || !res.d.ok) throw new Error(res.d.error || 'HTTP 请求失败');
+        if (res.d.backup) showBackup(res.d.backup);
+        if (okMsg) toast(okMsg(res.d));
+        return res.d;
+      });
+  }
+
+  if ($('b-save')) $('b-save').addEventListener('click', function(){
+    var btn = this;
+    btn.disabled = true; btn.textContent = '保存中…';
+    var payload = {
+      url: $('b-url').value.trim(),
+      dir: $('b-dir').value.trim(),
+      username: $('b-user').value.trim(),
+      keep: Number($('b-keep').value) || 7,
+      autoDays: Number($('b-auto').value) || 0
+    };
+    var pw = $('b-pass').value;
+    if (pw) payload.password = pw;
+    backupCall('/api/admin/backup', {
+      method: 'PUT',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(payload)
+    }, function(){ return '备份配置已保存'; })
+      .catch(function(e){ toast('保存失败：' + e.message); })
+      .then(function(){ btn.disabled = false; btn.textContent = '保存配置'; });
+  });
+
+  if ($('b-clear')) $('b-clear').addEventListener('click', function(e){
+    e.preventDefault();
+    if (!confirm('清除已保存的 WebDAV 密码？清除后备份会认证失败，直到重新填一次。')) return;
+    backupCall('/api/admin/backup', {
+      method: 'PUT',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        url: $('b-url').value.trim(),
+        dir: $('b-dir').value.trim(),
+        username: $('b-user').value.trim(),
+        keep: Number($('b-keep').value) || 7,
+        autoDays: Number($('b-auto').value) || 0,
+        clearPassword: true
+      })
+    }, function(){ return '密码已清除'; })
+      .catch(function(err){ toast('清除失败：' + err.message); });
+  });
+
+  if ($('b-run')) $('b-run').addEventListener('click', function(){
+    var btn = this;
+    btn.disabled = true; btn.textContent = '备份中…';
+    backupCall('/api/admin/backup/run', { method: 'POST' }, function(d){
+      return '已上传 ' + d.file + '（' + Math.round(d.size / 1024) + ' KB）';
+    }).catch(function(e){ toast('备份失败：' + e.message); })
+      .then(function(){ btn.disabled = false; btn.textContent = '立即备份'; });
+  });
+
+  if ($('b-restore')) $('b-restore').addEventListener('click', function(){
+    if (!confirm('会用 WebDAV 上最新的备份覆盖当前站点数据，确定继续？')) return;
+    var btn = this;
+    btn.disabled = true; btn.textContent = '恢复中…';
+    backupCall('/api/admin/backup/restore', { method: 'POST' }, function(d){
+      setTimeout(function(){ location.href = '/'; }, 900);
+      return '已恢复 ' + d.file + '，正在返回首页';
+    }).catch(function(e){ toast('恢复失败：' + e.message); })
+      .then(function(){ btn.disabled = false; btn.textContent = '用远端最新备份恢复'; });
+  });
+
+  if ($('b-files')) $('b-files').addEventListener('click', function(){
+    var box = $('b-list');
+    if (box.classList.contains('on')) { box.classList.remove('on'); box.innerHTML = ''; return; }
+    var btn = this;
+    btn.disabled = true;
+    backupCall('/api/admin/backup/files', {}, null)
+      .then(function(d){
+        var files = d.files || [];
+        box.innerHTML = files.length
+          ? files.map(function(f){
+              return '<div class="f"><span>' + esc(f.name) + '</span><span>'
+                + (f.size ? Math.round(f.size / 1024) + ' KB · ' : '') + fmtTime(f.modified) + '</span></div>';
+            }).join('')
+          : '<div class="f"><span>远端没有备份文件</span></div>';
+        box.classList.add('on');
+      })
+      .catch(function(e){ toast('列取失败：' + e.message); })
+      .then(function(){ btn.disabled = false; });
+  });
+
   document.getElementById('add').addEventListener('click', function(){
     S.apps.push({
       id: 'app-' + Date.now().toString(36),
@@ -273,8 +413,9 @@ document.getElementById('loginForm').addEventListener('submit', function(e){
 </script></body></html>`;
 }
 
-export function renderAdmin({ site }) {
+export function renderAdmin({ site, backup = {} }) {
   const boot = JSON.stringify(site).replace(/</g, '\\u003c');
+  const bootBackup = JSON.stringify(backup).replace(/</g, '\\u003c');
   return `<!DOCTYPE html>
 <html lang="zh-CN"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
@@ -313,6 +454,28 @@ export function renderAdmin({ site }) {
   </section>
 
   <section class="card">
+    <h2>WebDAV 备份 <small>坚果云 / Nextcloud / 群晖 / Alist 都能用</small></h2>
+    <div class="grid2">
+      <label>WebDAV 地址<input type="url" id="b-url" placeholder="https://dav.jianguoyun.com/dav"></label>
+      <label>子目录（可留空）<input type="text" id="b-dir" placeholder="cf-nav"></label>
+      <label>用户名<input type="text" id="b-user" autocomplete="off"></label>
+      <label>密码<input type="password" id="b-pass" autocomplete="new-password" placeholder="留空表示不修改"><span class="linkbtn" id="b-clear">已保存密码 · 点此清除</span></label>
+      <label>远端保留份数<input type="number" id="b-keep" min="1" max="50" step="1"></label>
+      <label>自动备份间隔（天）<input type="number" id="b-auto" min="0" max="30" step="1" placeholder="0 = 关闭"></label>
+    </div>
+    <p class="hint">备份内容是整份站点配置（含应用列表、背景）。自动备份填 1 就是每天一次，0 关闭；
+    Workers 版由 Cron Trigger 每天检查，Docker 版由容器内定时器检查。密码只存在服务端 KV 里，不会回传给浏览器。</p>
+    <div class="btnrow">
+      <button class="btn primary" id="b-save" type="button">保存配置</button>
+      <button class="btn" id="b-run" type="button">立即备份</button>
+      <button class="btn" id="b-restore" type="button">用远端最新备份恢复</button>
+      <button class="btn" id="b-files" type="button">查看远端文件</button>
+    </div>
+    <div class="bstat" id="b-stat"></div>
+    <div class="filelist" id="b-list"></div>
+  </section>
+
+  <section class="card">
     <h2>JSON 导入 / 导出 <small>适合批量维护</small></h2>
     <textarea id="json" placeholder='{"title":"Sun-Panel","apps":[…]}'></textarea>
     <div style="display:flex;gap:10px;margin-top:10px">
@@ -323,6 +486,7 @@ export function renderAdmin({ site }) {
 </main>
 <div id="toast"></div>
 <script>window.__EDIT__=${boot};</script>
+<script>window.__BACKUP__=${bootBackup};</script>
 <script>${ADMIN_JS}</script>
 </body></html>`;
 }

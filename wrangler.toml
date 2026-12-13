@@ -9,5 +9,11 @@ compatibility_date = "2025-11-01"
 [[kv_namespaces]]
 binding = "NAV"
 
+# ── 定时任务 ─────────────────────────────────────────────────────────────────
+# 每天 03:00 (UTC) 跑一次，只有后台开了「自动备份」且到了间隔才真的上传。
+# 没配 WebDAV 时这句等于空转，不产生额外开销。不想用可以整段删掉。
+[triggers]
+crons = ["0 3 * * *"]
+
 [observability]
 enabled = true
