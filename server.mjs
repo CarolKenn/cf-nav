@@ -9,7 +9,7 @@
 //   SESSION_SECRET  可选，签名密钥（默认由密码派生）
 
 import http from 'node:http';
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { accessSync, constants, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import worker from './src/index.js';
 
@@ -17,7 +17,15 @@ const PORT = Number(process.env.PORT || 8787);
 const DATA_DIR = process.env.DATA_DIR || join(process.cwd(), 'data');
 const KV_FILE = join(DATA_DIR, 'kv.json');
 
-mkdirSync(DATA_DIR, { recursive: true });
+try {
+  mkdirSync(DATA_DIR, { recursive: true });
+  accessSync(DATA_DIR, constants.W_OK);
+} catch (err) {
+  console.error(`[启动失败] 数据目录 ${DATA_DIR} 不可写：${err.message}`);
+  console.error('  容器内以 node 用户（uid 1000）运行。绑定宿主机目录时先执行：');
+  console.error(`  sudo chown -R 1000:1000 ${DATA_DIR}`);
+  process.exit(1);
+}
 
 let store = {};
 if (existsSync(KV_FILE)) {

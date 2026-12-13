@@ -105,6 +105,10 @@ docker run -d --name cf-nav \
 | 自动备份 | 容器内每 30 分钟查一次，后台填了「自动备份间隔」就会到点上传 |
 | 健康检查 | 镜像内置 `HEALTHCHECK` 打 `/healthz`，`docker ps` 里能看到 healthy |
 
+容器以 root 启动，entrypoint 先把 `/data` 的属主改成 `node`，再 `su-exec` 降权跑业务进程 —— 所以绑定宿主机目录
+（常见是 `root:root`）也不会写不进去。用 `--user 1000:1000` 强制非 root 启动时，需要自己先
+`sudo chown -R 1000:1000 ./data`，否则启动会打印一行明确的报错。
+
 自己构建：`docker build -t cf-nav .`，或把 compose 里的 `image:` 换成 `build: .`。
 push 到 main 后 `.github/workflows/docker.yml` 会重建并推 `latest`，进度在仓库的 Actions 页。
 
@@ -277,7 +281,8 @@ npx wrangler kv key put --binding=NAV site --path=./site.json
 cf-nav/
 ├─ wrangler.toml           # Worker 配置 + KV 绑定 + 每日 Cron
 ├─ server.mjs              # Docker / Node 运行入口（文件版 KV + 定时器）
-├─ Dockerfile              # node:22-alpine，无第三方依赖，非 root 运行
+├─ Dockerfile              # node:22-alpine，无第三方依赖，entrypoint 里降权到 node
+├─ docker-entrypoint.sh    # 启动时把 /data 权限交给 node，再 su-exec 降权
 ├─ docker-compose.yml      # 一份能直接 up 的 compose 示例
 ├─ .github/workflows/
 │  └─ docker.yml           # push main / tag → 构建 amd64+arm64 推到 GHCR

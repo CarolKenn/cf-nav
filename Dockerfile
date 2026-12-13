@@ -7,14 +7,17 @@ WORKDIR /app
 COPY package.json ./
 COPY server.mjs ./
 COPY src ./src
+COPY docker-entrypoint.sh /usr/local/bin/docker-entrypoint.sh
 
 ENV NODE_ENV=production \
     PORT=8787 \
     DATA_DIR=/data
 
-# /data 挂卷持久化 KV（kv.json），非 root 运行
-RUN mkdir -p /data && chown -R node:node /data /app
-USER node
+# su-exec 用来在 entrypoint 里从 root 降权到 node；/data 是 KV 落盘的卷
+RUN apk add --no-cache su-exec \
+ && chmod +x /usr/local/bin/docker-entrypoint.sh \
+ && mkdir -p /data \
+ && chown -R node:node /data /app
 
 EXPOSE 8787
 VOLUME ["/data"]
@@ -22,4 +25,5 @@ VOLUME ["/data"]
 HEALTHCHECK --interval=30s --timeout=5s --start-period=10s \
   CMD wget -qO- http://127.0.0.1:8787/healthz >/dev/null || exit 1
 
+ENTRYPOINT ["docker-entrypoint.sh"]
 CMD ["node", "server.mjs"]
