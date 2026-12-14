@@ -183,23 +183,30 @@ function slimSite(site) {
   return out;
 }
 
-export async function backupNow(env) {
-  const cfg = await loadBackup(env);
-  if (!cfg.url) throw new Error('还没配置 WebDAV 地址');
-  if (!env.NAV) throw new Error('没有绑定 KV，没东西可备份');
+export function backupFileName(d = new Date()) {
+  return `cf-nav-${stamp(d)}.json`;
+}
 
+/** 组装一份备份内容（不含背景）。WebDAV 上传与本地下载共用这个格式。 */
+export async function buildBackup(env) {
+  if (!env.NAV) throw new Error('没有绑定 KV，没东西可备份');
   const rawSite = await env.NAV.get(SITE_KEY);
   const rawStats = await env.NAV.get(STATS_KEY);
-  const site = rawSite ? normalizeSite(JSON.parse(rawSite)) : DEFAULT_SITE;
-
-  const name = `cf-nav-${stamp()}.json`;
-  const payload = {
+  return {
     app: 'cf-nav',
     version: 2, // 2 = 不含背景图，文件只有几 KB
     exportedAt: new Date().toISOString(),
-    site: slimSite(site),
+    site: slimSite(rawSite ? normalizeSite(JSON.parse(rawSite)) : DEFAULT_SITE),
     stats: rawStats ? JSON.parse(rawStats) : null,
   };
+}
+
+export async function backupNow(env) {
+  const cfg = await loadBackup(env);
+  if (!cfg.url) throw new Error('还没配置 WebDAV 地址');
+
+  const payload = await buildBackup(env);
+  const name = backupFileName();
   const body = JSON.stringify(payload, null, 2);
 
   await ensureDir(cfg);
@@ -234,6 +241,37 @@ export async function backupNow(env) {
   return { file: name, size: body.length, pruned };
 }
 
+/** 用一份备份内容覆盖 KV。WebDAV 恢复与本地文件恢复共用。 */
+export async function applyBackup(env, data) {
+  if (!env.NAV) throw new Error('没有绑定 KV，无法恢复');
+  const src = data && typeof data === 'object' && data.site ? data.site : null;
+  if (!src || !Array.isArray(src.apps)) throw new Error('备份文件里没有 apps 数组');
+
+  const site = normalizeSite(src);
+
+  // 新版备份不含背景：沿用本地当前的背景，别把用户设好的图抹掉；
+  // 旧备份（version 1）带着背景，就按备份里的来。
+  if (!('bgImage' in src)) {
+    const curRaw = await env.NAV.get(SITE_KEY);
+    if (curRaw) {
+      try {
+        const cur = normalizeSite(JSON.parse(curRaw));
+        site.bgImage = cur.bgImage;
+        site.bgBlur = cur.bgBlur;
+        site.bgDim = cur.bgDim;
+      } catch {
+        /* 本地数据坏了就按无背景恢复 */
+      }
+    }
+  }
+
+  await env.NAV.put(SITE_KEY, JSON.stringify(site));
+  if (data.stats && typeof data.stats === 'object') {
+    await env.NAV.put(STATS_KEY, JSON.stringify(data.stats).slice(0, 200_000));
+  }
+  return site;
+}
+
 export async function restoreLatest(env) {
   const cfg = await loadBackup(env);
   if (!cfg.url) throw new Error('还没配置 WebDAV 地址');
@@ -253,29 +291,7 @@ export async function restoreLatest(env) {
   } catch {
     throw new Error('备份文件不是合法 JSON');
   }
-  const site = data && data.site ? normalizeSite(data.site) : null;
-  if (!site || !Array.isArray(data.site.apps)) throw new Error('备份文件里没有 apps 数组');
-
-  // 新版备份不含背景：沿用本地当前的背景，别把用户设好的图抹掉；
-  // 旧备份（version 1）带着背景，就按备份里的来。
-  if (!('bgImage' in data.site)) {
-    const curRaw = await env.NAV.get(SITE_KEY);
-    if (curRaw) {
-      try {
-        const cur = normalizeSite(JSON.parse(curRaw));
-        site.bgImage = cur.bgImage;
-        site.bgBlur = cur.bgBlur;
-        site.bgDim = cur.bgDim;
-      } catch {
-        /* 本地数据坏了就按无背景恢复 */
-      }
-    }
-  }
-
-  await env.NAV.put(SITE_KEY, JSON.stringify(site));
-  if (data.stats && typeof data.stats === 'object') {
-    await env.NAV.put(STATS_KEY, JSON.stringify(data.stats).slice(0, 200_000));
-  }
+  const site = await applyBackup(env, data);
 
   await saveBackup(env, { lastRun: Date.now(), lastResult: `restored:${target}`, password: undefined });
   return { file: target, site };

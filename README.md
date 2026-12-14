@@ -37,6 +37,7 @@
 | 新增 / 修改 / 删除某个网址 | 首页右下角 **✎** 进入编辑模式，点卡片直接改 | 不需要，存 KV 即时生效 |
 | 站点标题、分组、批量排序 | 打开 `/admin` 后台改，点保存 | 不需要，存 KV 即时生效 |
 | 备份配置、立即备份 / 恢复 | `/admin` 底部「WebDAV 备份」卡片 | 不需要，配置存 KV |
+| 把数据存到自己电脑 / 换机器 | `/admin` →「本地备份」→ 下载 / 从文件恢复 | 不需要，删的是 KV 里的数据 |
 | 页面样式、交互、接口逻辑 | 在 GitHub 网页上直接编辑 `src/*.js` 并提交 | 自动部署，约 1 分钟 |
 | 本地改完再提交 | `git clone` → 改 → `git commit && git push` | 自动部署 |
 
@@ -218,6 +219,20 @@ npx wrangler kv key put --binding=NAV site --path=./site.json
 - 恢复时连 `stats`（PV、点击次数）一起写回
 - 失败原因会留在卡片上一行红字：401 密码错、403 没写权限、目录创建失败、上传 HTTP 状态码等
 
+### 本地备份（不用配 WebDAV）
+
+同一张后台页面上还有一张「本地备份」卡片，两个按钮：
+
+- **下载备份文件**：浏览器直接存成 `cf-nav-20261214-021224.json`，内容和 WebDAV 备份完全一致（标题、描述、分组、应用列表、访问统计，**不含背景**），一份几 KB
+- **从本地文件恢复**：选一个 `.json`，先弹确认框（显示备份标题、应用数、备份时间，以及当前应用数），确认后覆盖 KV 并刷新页面
+
+几个细节：
+
+- 恢复**只动网址和设置**，背景图保持当前的不变；旧版（`version: 1`、带背景）的备份也认，会连背景一起还原
+- 上传上限 **10 MB**（不含背景的正常备份远小于这个数）；不是 JSON、或缺少 `apps` 数组会直接拒绝并给出中文提示
+- 全部走 `fetch` + `Blob`，不需要后端存文件，Workers / Docker 行为一致
+- 换服务器、重装、给朋友复制一份配置时用它；要**连背景一起搬**就用「JSON 导入 / 导出」里的「导出当前数据」
+
 ## 九、接口
 
 | 方法 | 路径 | 说明 |
@@ -235,6 +250,8 @@ npx wrangler kv key put --binding=NAV site --path=./site.json
 | POST | `/api/admin/backup/run` | 立即备份，返回文件名与大小（需登录） |
 | POST | `/api/admin/backup/restore` | 用远端最新备份覆盖站点（需登录） |
 | GET | `/api/admin/backup/files` | 列远端备份文件（需登录） |
+| GET | `/api/admin/backup/download` | 下载一份本地备份（`attachment`，不含背景，需登录） |
+| POST | `/api/admin/backup/upload` | 上传备份 JSON 覆盖站点，上限 10 MB（需登录） |
 | POST | `/api/hit` | `{id}` 记录点击；`{id:null}` 计一次 PV |
 | GET | `/healthz` | 健康检查，返回边缘节点 colo |
 

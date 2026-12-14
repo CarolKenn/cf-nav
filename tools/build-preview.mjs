@@ -55,6 +55,24 @@ window.fetch = function(url, opt){
         lastFile:'cf-nav-20261213-095622.json', configured:true } });
     }});
   }
+  if (/\\/api\\/admin\\/backup\\/download$/.test(url)) {
+    var body = JSON.stringify({ app:'cf-nav', version:2, exportedAt:new Date().toISOString(),
+      site:{ title:'Sun-Panel', apps:[], groupOrder:[] } });
+    return Promise.resolve({
+      ok:true, status:200,
+      headers:{ get:function(k){ k=String(k).toLowerCase();
+        if(k==='content-disposition') return 'attachment; filename="cf-nav-preview.json"';
+        if(k==='content-type') return 'application/json; charset=utf-8';
+        return null; } },
+      blob:function(){ return Promise.resolve(new Blob([body],{ type:'application/json' })); },
+      json:function(){ return Promise.resolve(JSON.parse(body)); }
+    });
+  }
+  if (/\\/api\\/admin\\/backup\\/upload$/.test(url)) {
+    return Promise.resolve({ ok:true, json:function(){
+      return Promise.resolve({ ok:true, apps:15, site:{ title:'Sun-Panel', apps:[] } });
+    }});
+  }
   return Promise.resolve({ ok:true, json:function(){ return Promise.resolve({ ok:true }); } });
 };
 </script>`;
@@ -85,6 +103,39 @@ writeFileSync(join(root, 'preview-setup.html'), setup, 'utf8');
 
 const setupDocker = renderSetup({ runtime: 'docker', host: 'localhost:8787' });
 writeFileSync(join(root, 'preview-setup-docker.html'), setupDocker, 'utf8');
+
+/* 内联脚本语法自检：模板字符串里的 \n、\/ 渲染后很容易变成非法 JS，
+   让页面按钮全部静默失效。构建时先解析一遍，别等打开页面才发现。 */
+function checkInlineScripts(file, html) {
+  const problems = [];
+  const re = /<script(?:\s[^>]*)?>([\s\S]*?)<\/script>/gi;
+  let m;
+  let n = 0;
+  while ((m = re.exec(html))) {
+    n += 1;
+    const code = m[1];
+    if (!code.trim()) continue;
+    try {
+      new Function(code);
+    } catch (err) {
+      problems.push(`  第 ${n} 个 <script>：${err.message}`);
+    }
+  }
+  if (!problems.length) return true;
+  console.error(`✗ ${file} 内联脚本语法错误（页面上的按钮会全部失效）：`);
+  console.error(problems.join('\n'));
+  process.exitCode = 1;
+  return false;
+}
+
+const built = [
+  ['preview.html', home],
+  ['preview-edit.html', edit],
+  ['preview-admin.html', admin],
+  ['preview-setup.html', setup],
+  ['preview-setup-docker.html', setupDocker],
+];
+for (const [file, html] of built) checkInlineScripts(file, html);
 
 console.log('preview → preview.html', `${(home.length / 1024).toFixed(1)} KB`);
 console.log('preview → preview-edit.html', `${(edit.length / 1024).toFixed(1)} KB`);

@@ -85,24 +85,24 @@ const env = {
 
 const ctx = { waitUntil() {}, passThroughOnException() {} };
 let cookie = '';
-async function call(path, { method = 'GET', body, ctype } = {}) {
-  const headers = {};
-  if (body) headers['content-type'] = ctype || 'application/json';
-  if (cookie) headers.cookie = cookie;
+async function call(path, { method = 'GET', body, ctype, text, headers } = {}) {
+  const h = { ...(headers || {}) };
+  if (body) h['content-type'] = ctype || 'application/json';
+  if (cookie) h.cookie = cookie;
   const req = new Request('http://nav.test' + path, {
     method,
-    headers,
-    body: body ? JSON.stringify(body) : undefined,
+    headers: h,
+    body: body ? JSON.stringify(body) : text,
   });
   const res = await worker.fetch(req, env, ctx);
   const set = res.headers.get('set-cookie');
   if (set) cookie = set.split(';')[0];
-  const text = await res.text();
+  const raw = await res.text();
   let data = null;
   try {
-    data = JSON.parse(text);
+    data = JSON.parse(raw);
   } catch {}
-  return { status: res.status, data, text };
+  return { status: res.status, data, text: raw, headers: res.headers };
 }
 
 function check(name, cond, extra = '') {
@@ -246,11 +246,56 @@ await worker.scheduled({ cron: 'test' }, env, ctx);
 await new Promise((res) => setTimeout(res, 600));
 check('未到点不重复备份', [...files.keys()].length === before);
 
+// 13b. 本地备份：下载成文件
+r = await call('/api/admin/backup/download');
+const cd = r.headers.get('content-disposition') || '';
+check('本地下载返回附件', r.status === 200 && /attachment/.test(cd), cd);
+const dlName = (cd.match(/filename="([^"]+)"/) || [])[1] || '';
+check('下载文件名合规', /^cf-nav-\d{8}-\d{6}\.json$/.test(dlName), dlName);
+const dl = JSON.parse(r.text);
+check('下载内容不含背景', dl.site.bgImage === undefined && dl.version === 2, Object.keys(dl.site).join(','));
+check('下载内容含应用与统计', Array.isArray(dl.site.apps) && dl.site.apps.length === 1 && dl.stats && dl.stats.pv === 42);
+
+// 13c. 本地备份：用本机文件恢复（当前 KV 里带背景 OLDOLD，应保留）
+const localFile = {
+  app: 'cf-nav',
+  version: 2,
+  exportedAt: new Date().toISOString(),
+  site: {
+    title: '本地恢复站',
+    showStats: false,
+    groupOrder: ['X'],
+    apps: [
+      { id: 'a', name: 'A', url: 'https://a.com' },
+      { id: 'b', name: 'B', url: 'https://b.com' },
+    ],
+  },
+  stats: { pv: 7, hits: { a: 3 } },
+};
+r = await call('/api/admin/backup/upload', { method: 'POST', body: localFile });
+check('本地文件恢复成功', r.status === 200 && r.data.ok && r.data.apps === 2, r.text);
+const afterLocal = JSON.parse(store.get('site'));
+check('本地恢复写入 KV', afterLocal.title === '本地恢复站' && afterLocal.apps.length === 2 && afterLocal.showStats === false);
+check('本地恢复不动背景', afterLocal.bgImage === 'data:image/png;base64,OLDOLD', String(afterLocal.bgImage));
+check('本地恢复带回统计', JSON.parse(store.get('stats')).pv === 7);
+
+// 13d. 本地备份的异常路径
+r = await call('/api/admin/backup/upload', { method: 'POST', text: '{not json' });
+check('非法 JSON 有提示', r.status === 400 && /JSON/.test(r.data.error), r.text);
+r = await call('/api/admin/backup/upload', { method: 'POST', body: { site: { title: 'x' } } });
+check('缺 apps 数组有提示', r.status === 400 && /apps/.test(r.data.error), r.text);
+r = await call('/api/admin/backup/upload', { method: 'POST', text: 'x'.repeat(10 * 1024 * 1024 + 16) });
+check('超大文件被拒（413）', r.status === 413 && /10 MB/.test(r.data.error), r.status + ' ' + r.text.slice(0, 60));
+
 // 14. 未登录访问备份接口 → 401
 const out = cookie;
 cookie = '';
 r = await call('/api/admin/backup');
 check('未登录 401', r.status === 401);
+r = await call('/api/admin/backup/download');
+check('未登录不能下载本地备份', r.status === 401, r.text.slice(0, 60));
+r = await call('/api/admin/backup/upload', { method: 'POST', body: localFile });
+check('未登录不能上传备份恢复', r.status === 401, r.text.slice(0, 60));
 cookie = out;
 
 // 15. 后台页面能渲染出备份卡片

@@ -2,8 +2,11 @@ import { DEFAULT_SITE, normalizeSite } from './defaults.js';
 import { renderPage, renderMessage, renderSetup } from './page.js';
 import { renderAdmin, renderLogin } from './admin.js';
 import {
+  applyBackup,
   autoBackupIfDue,
+  backupFileName,
   backupNow,
+  buildBackup,
   listRemote,
   loadBackup,
   publicBackup,
@@ -15,6 +18,7 @@ const SITE_KEY = 'site';
 const STATS_KEY = 'stats';
 const COOKIE = 'nav_session';
 const MAX_AGE = 60 * 60 * 24 * 7; // 7 天
+const MAX_BACKUP_BYTES = 10 * 1024 * 1024; // 本地上传的备份文件上限 10 MB
 
 const FAVICON = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
 <defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1">
@@ -219,6 +223,43 @@ async function handleApi(request, env, url, ctx) {
         const cfg = await loadBackup(env);
         const files = await listRemote(cfg);
         return json({ ok: true, files });
+      } catch (err) {
+        return json({ ok: false, error: err.message }, 400);
+      }
+    }
+
+    /* 本地备份：下载成文件 / 用本机文件恢复，格式与 WebDAV 备份完全一致 */
+    if (path === '/api/admin/backup/download' && method === 'GET') {
+      try {
+        const payload = await buildBackup(env);
+        const name = backupFileName();
+        return new Response(JSON.stringify(payload, null, 2), {
+          headers: {
+            'content-type': 'application/json; charset=utf-8',
+            'content-disposition': `attachment; filename="${name}"`,
+            'cache-control': 'no-store',
+            'x-backup-file': name,
+          },
+        });
+      } catch (err) {
+        return json({ ok: false, error: err.message }, 400);
+      }
+    }
+
+    if (path === '/api/admin/backup/upload' && method === 'POST') {
+      const tooBig = json({ ok: false, error: '备份文件太大（上限 10 MB）' }, 413);
+      if (Number(request.headers.get('content-length') || 0) > MAX_BACKUP_BYTES) return tooBig;
+      const text = await request.text();
+      if (text.length > MAX_BACKUP_BYTES) return tooBig;
+      let data;
+      try {
+        data = JSON.parse(text);
+      } catch {
+        return json({ ok: false, error: '这不是合法的 JSON 文件' }, 400);
+      }
+      try {
+        const site = await applyBackup(env, data);
+        return json({ ok: true, site, apps: site.apps.length });
       } catch (err) {
         return json({ ok: false, error: err.message }, 400);
       }

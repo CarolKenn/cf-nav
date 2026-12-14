@@ -321,6 +321,93 @@ const ADMIN_JS = `
       .then(function(){ btn.disabled = false; });
   });
 
+  /* ───────────── 本地备份（下载到本机 / 用本机文件恢复） ───────────── */
+  function fmtSize(n){
+    if (!n) return '0 B';
+    if (n < 1024) return n + ' B';
+    if (n < 1048576) return (n / 1024).toFixed(1) + ' KB';
+    return (n / 1048576).toFixed(1) + ' MB';
+  }
+
+  function saveLocalStat(text){
+    var el = $('l-stat');
+    if (el) el.textContent = text;
+  }
+
+  if ($('l-down')) $('l-down').addEventListener('click', function(){
+    var btn = this;
+    btn.disabled = true; btn.textContent = '准备中…';
+    fetch('/api/admin/backup/download', { credentials: 'same-origin' })
+      .then(function(r){
+        var cd = r.headers.get('content-disposition') || '';
+        if (!r.ok || cd.indexOf('attachment') < 0) {
+          return r.json().then(function(d){ throw new Error(d.error || ('HTTP ' + r.status)); },
+                             function(){ throw new Error('HTTP ' + r.status); });
+        }
+        return r.blob().then(function(blob){
+          var m = cd.match(/filename="?([^";]+)"?/);
+          var name = (m && m[1]) || 'cf-nav-backup.json';
+          var url = URL.createObjectURL(blob);
+          var a = document.createElement('a');
+          a.href = url; a.download = name;
+          document.body.appendChild(a); a.click(); a.remove();
+          setTimeout(function(){ URL.revokeObjectURL(url); }, 4000);
+          saveLocalStat('上次下载：' + fmtTime(Date.now()) + ' · ' + name + ' · ' + fmtSize(blob.size));
+          toast('已下载 ' + name + '（' + fmtSize(blob.size) + '）');
+        });
+      })
+      .catch(function(e){ toast('下载失败：' + e.message); })
+      .then(function(){ btn.disabled = false; btn.textContent = '下载备份文件'; });
+  });
+
+  function restoreFromLocalFile(file){
+    var fr = new FileReader();
+    fr.onerror = function(){ toast('读取文件失败'); };
+    fr.onload = function(){
+      var data;
+      try { data = JSON.parse(String(fr.result || '')); }
+      catch (e) { toast('这不是合法的 JSON 文件'); return; }
+      var src = data && data.site ? data.site : null;
+      if (!src || !Array.isArray(src.apps)) { toast('文件里没有 apps 数组，可能不是本站的备份'); return; }
+
+      var when = data.exportedAt ? Date.parse(data.exportedAt) : 0;
+      var nl = String.fromCharCode(10); // 模板串里不能写反斜杠 n，用它拼换行
+      var msg = '用这份备份覆盖当前数据？' + nl + nl
+        + '备份：' + (src.title || '(无标题)') + ' · ' + src.apps.length + ' 个应用'
+        + (when ? nl + '备份时间：' + fmtTime(when) : '')
+        + nl + '当前：' + (S.apps ? S.apps.length : 0) + ' 个应用'
+        + nl + nl + '背景图不受影响，覆盖后页面会自动刷新。';
+      if (!confirm(msg)) return;
+
+      var btn = $('l-pick');
+      btn.disabled = true; btn.textContent = '恢复中…';
+      fetch('/api/admin/backup/upload', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(data)
+      })
+        .then(function(r){ return r.json().then(function(d){ return { ok: r.ok, d: d }; }); })
+        .then(function(res){
+          if (!res.ok || !res.d.ok) throw new Error(res.d.error || '恢复失败');
+          saveLocalStat('已从本地文件恢复 · ' + fmtTime(Date.now()) + ' · ' + res.d.apps + ' 个应用');
+          toast('已恢复 ' + res.d.apps + ' 个应用，正在刷新…');
+          setTimeout(function(){ location.href = '/admin'; }, 900);
+        })
+        .catch(function(e){ toast('恢复失败：' + e.message); })
+        .then(function(){ btn.disabled = false; btn.textContent = '从本地文件恢复'; });
+    };
+    fr.readAsText(file);
+  }
+
+  if ($('l-pick')) $('l-pick').addEventListener('click', function(){ $('l-file').click(); });
+  if ($('l-file')) $('l-file').addEventListener('change', function(){
+    var f = this.files && this.files[0];
+    this.value = '';
+    if (!f) return;
+    if (f.size > 10 * 1024 * 1024) { toast('文件太大（上限 10 MB）'); return; }
+    restoreFromLocalFile(f);
+  });
+
   document.getElementById('add').addEventListener('click', function(){
     S.apps.push({
       id: 'app-' + Date.now().toString(36),
@@ -474,7 +561,18 @@ export function renderAdmin({ site, backup = {} }) {
   </section>
 
   <section class="card">
-    <h2>JSON 导入 / 导出 <small>适合批量维护</small></h2>
+    <h2>本地备份 <small>下载到本机 / 从文件恢复</small></h2>
+    <p class="hint">格式与 WebDAV 备份一致：含标题、分组、应用列表、访问统计，<b>不含背景图</b>，一般几 KB。恢复不会动你当前的背景。</p>
+    <div class="btnrow">
+      <button class="btn primary" id="l-down" type="button">下载备份文件</button>
+      <button class="btn" id="l-pick" type="button">从本地文件恢复</button>
+      <input type="file" id="l-file" accept=".json,application/json" style="display:none">
+    </div>
+    <div class="bstat" id="l-stat">还没下载过</div>
+  </section>
+
+  <section class="card">
+    <h2>JSON 导入 / 导出 <small>适合批量维护（含背景的完整数据）</small></h2>
     <textarea id="json" placeholder='{"title":"Sun-Panel","apps":[…]}'></textarea>
     <div style="display:flex;gap:10px;margin-top:10px">
       <button class="btn" id="dump" type="button">导出当前数据</button>
