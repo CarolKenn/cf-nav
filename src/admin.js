@@ -460,8 +460,9 @@ export function renderAdmin({ site, backup = {} }) {
       <label>远端保留份数<input type="number" id="b-keep" min="1" max="50" step="1"></label>
       <label>自动备份间隔（天）<input type="number" id="b-auto" min="0" max="30" step="1" placeholder="0 = 关闭"></label>
     </div>
-    <p class="hint">备份内容是整份站点配置（含应用列表、背景）。自动备份填 1 就是每天一次，0 关闭；
-    Workers 版由 Cron Trigger 每天检查，Docker 版由容器内定时器检查。密码只存在服务端 KV 里，不会回传给浏览器。</p>
+    <p class="hint">备份内容是网址和设置（标题、分组、应用列表、访问统计），<b>不含背景图</b>，一份通常只有几 KB。
+    自动备份填 1 就是每天一次，0 关闭；Workers 版由 Cron Trigger 每天检查，Docker 版由容器内定时器检查。
+    恢复时也不会动你当前的背景。密码只存在服务端 KV 里，不会回传给浏览器。</p>
     <div class="btnrow">
       <button class="btn primary" id="b-save" type="button">保存配置</button>
       <button class="btn" id="b-run" type="button">立即备份</button>

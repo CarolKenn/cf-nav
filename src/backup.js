@@ -173,6 +173,16 @@ export async function listRemote(cfg) {
 
 /* ───────────────────────── 备份 / 恢复 ───────────────────────── */
 
+// 背景图是 base64，单张几百 KB 就能把备份撑到几十万字节；
+// 备份只留「网址 + 设置」，这三项不进备份文件（恢复时也不会覆盖本地背景）。
+const BG_KEYS = ['bgImage', 'bgBlur', 'bgDim'];
+
+function slimSite(site) {
+  const out = { ...site };
+  for (const k of BG_KEYS) delete out[k];
+  return out;
+}
+
 export async function backupNow(env) {
   const cfg = await loadBackup(env);
   if (!cfg.url) throw new Error('还没配置 WebDAV 地址');
@@ -185,9 +195,9 @@ export async function backupNow(env) {
   const name = `cf-nav-${stamp()}.json`;
   const payload = {
     app: 'cf-nav',
-    version: 1,
+    version: 2, // 2 = 不含背景图，文件只有几 KB
     exportedAt: new Date().toISOString(),
-    site,
+    site: slimSite(site),
     stats: rawStats ? JSON.parse(rawStats) : null,
   };
   const body = JSON.stringify(payload, null, 2);
@@ -245,6 +255,22 @@ export async function restoreLatest(env) {
   }
   const site = data && data.site ? normalizeSite(data.site) : null;
   if (!site || !Array.isArray(data.site.apps)) throw new Error('备份文件里没有 apps 数组');
+
+  // 新版备份不含背景：沿用本地当前的背景，别把用户设好的图抹掉；
+  // 旧备份（version 1）带着背景，就按备份里的来。
+  if (!('bgImage' in data.site)) {
+    const curRaw = await env.NAV.get(SITE_KEY);
+    if (curRaw) {
+      try {
+        const cur = normalizeSite(JSON.parse(curRaw));
+        site.bgImage = cur.bgImage;
+        site.bgBlur = cur.bgBlur;
+        site.bgDim = cur.bgDim;
+      } catch {
+        /* 本地数据坏了就按无背景恢复 */
+      }
+    }
+  }
 
   await env.NAV.put(SITE_KEY, JSON.stringify(site));
   if (data.stats && typeof data.stats === 'object') {

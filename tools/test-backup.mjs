@@ -148,14 +148,25 @@ r = await call('/api/admin/backup', {
 });
 check('密码可以重新写回', r.data.backup.hasPassword === true);
 
-// 6. 备份
-store.set('site', JSON.stringify({ title: '备份测试站', apps: [{ id: 'x', name: 'X', url: 'https://x.com' }] }));
+// 6. 备份（故意塞一张 60KB 的 base64 背景，验证它不会进备份文件）
+const BIG_BG = 'data:image/png;base64,' + 'A'.repeat(60_000);
+store.set(
+  'site',
+  JSON.stringify({ title: '备份测试站', apps: [{ id: 'x', name: 'X', url: 'https://x.com' }], bgImage: BIG_BG, bgBlur: 6, bgDim: 50 })
+);
 store.set('stats', JSON.stringify({ pv: 42, hits: {} }));
 r = await call('/api/admin/backup/run', { method: 'POST' });
 check('备份成功', r.status === 200 && r.data.ok && /^cf-nav-\d{8}-\d{6}\.json$/.test(r.data.file), r.text);
 check('备份文件落到 WEBDAV', files.has('/dav/cf-nav/' + r.data.file), [...files.keys()].join(','));
 check('配置记录了上次结果', r.data.backup.lastResult === 'ok' && r.data.backup.lastFile === r.data.file);
 const firstFile = r.data.file;
+
+const savedRaw = files.get('/dav/cf-nav/' + firstFile);
+const saved = JSON.parse(savedRaw.toString('utf8'));
+check('备份不含背景字段', saved.site.bgImage === undefined && saved.site.bgBlur === undefined && saved.site.bgDim === undefined, Object.keys(saved.site).join(','));
+check('备份体积不含背景（< 5KB）', savedRaw.length < 5000, savedRaw.length + ' bytes');
+check('备份带上了网址与设置', saved.site.apps.length === 1 && saved.site.title === '备份测试站' && saved.site.showStats === true);
+check('备份版本号 2', saved.version === 2, String(saved.version));
 
 // 7. 列远端文件
 r = await call('/api/admin/backup/files');
@@ -170,12 +181,34 @@ for (let i = 0; i < 4; i++) {
 const names = [...files.keys()].filter((p) => /cf-nav-\d{8}-\d{6}\.json$/.test(p));
 check('保留份数生效（keep=3）', names.length === 3, names.join(','));
 
-// 9. 改数据后从备份恢复
-store.set('site', JSON.stringify({ title: '被改坏了', apps: [] }));
+// 9. 改数据后从备份恢复（本地换了一张新背景，恢复不该把它抹掉）
+const NEW_BG = 'data:image/jpeg;base64,' + 'B'.repeat(40_000);
+store.set('site', JSON.stringify({ title: '被改坏了', apps: [], bgImage: NEW_BG, bgBlur: 12, bgDim: 60 }));
 r = await call('/api/admin/backup/restore', { method: 'POST' });
 check('恢复成功', r.data.ok && r.data.site.apps.length === 1 && r.data.site.title === '备份测试站', r.text);
 check('恢复写回 KV', JSON.parse(store.get('site')).title === '备份测试站');
 check('恢复记录状态', /^restored:/.test(JSON.parse(store.get('backup')).lastResult));
+const restored = JSON.parse(store.get('site'));
+check('恢复不动本地背景', restored.bgImage === NEW_BG && restored.bgBlur === 12 && restored.bgDim === 60, String(restored.bgImage).slice(0, 30));
+
+// 9b. 老备份（version 1，带背景）恢复时，背景照样能还原
+files.set(
+  '/dav/cf-nav/cf-nav-29991231-235959.json',
+  Buffer.from(
+    JSON.stringify({
+      app: 'cf-nav',
+      version: 1,
+      exportedAt: new Date().toISOString(),
+      site: { title: '老备份', apps: [{ id: 'o', name: 'O', url: 'https://o.com' }], bgImage: 'data:image/png;base64,OLDOLD', bgBlur: 3, bgDim: 20 },
+      stats: null,
+    })
+  )
+);
+r = await call('/api/admin/backup/restore', { method: 'POST' });
+check('老备份可恢复', r.data.ok && r.data.site.title === '老备份', r.text);
+const old = JSON.parse(store.get('site'));
+check('老备份自带背景被还原', old.bgImage === 'data:image/png;base64,OLDOLD' && old.bgBlur === 3, String(old.bgImage));
+files.delete('/dav/cf-nav/cf-nav-29991231-235959.json');
 
 // 10. 远端文件被清空后恢复要报错
 for (const k of [...files.keys()]) files.delete(k);
