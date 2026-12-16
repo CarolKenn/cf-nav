@@ -104,6 +104,10 @@ writeFileSync(join(root, 'preview-setup.html'), setup, 'utf8');
 const setupDocker = renderSetup({ runtime: 'docker', host: 'localhost:8787' });
 writeFileSync(join(root, 'preview-setup-docker.html'), setupDocker, 'utf8');
 
+/* 面板托管平台（Bot-Hosting.net 等，SERVER_PORT 环境变量）的引导页 */
+const setupPanel = renderSetup({ runtime: 'panel', host: 'my-nav.apps.bot-hosting.cloud' });
+writeFileSync(join(root, 'preview-setup-panel.html'), setupPanel, 'utf8');
+
 /* 内联脚本语法自检：模板字符串里的 \n、\/ 渲染后很容易变成非法 JS，
    让页面按钮全部静默失效。构建时先解析一遍，别等打开页面才发现。 */
 function checkInlineScripts(file, html) {
@@ -134,6 +138,7 @@ const built = [
   ['preview-admin.html', admin],
   ['preview-setup.html', setup],
   ['preview-setup-docker.html', setupDocker],
+  ['preview-setup-panel.html', setupPanel],
 ];
 for (const [file, html] of built) checkInlineScripts(file, html);
 
@@ -142,3 +147,4 @@ console.log('preview → preview-edit.html', `${(edit.length / 1024).toFixed(1)}
 console.log('preview → preview-admin.html', `${(admin.length / 1024).toFixed(1)} KB`);
 console.log('preview → preview-setup.html', `${(setup.length / 1024).toFixed(1)} KB`);
 console.log('preview → preview-setup-docker.html', `${(setupDocker.length / 1024).toFixed(1)} KB`);
+console.log('preview → preview-setup-panel.html', `${(setupPanel.length / 1024).toFixed(1)} KB`);

@@ -114,7 +114,7 @@ async function handleAdmin(request, env) {
     const url = new URL(request.url);
     const host = url.hostname;
     const workerName = host.endsWith('.workers.dev') ? host.split('.')[0] : '';
-    const runtime = env.__RUNTIME === 'docker' ? 'docker' : 'workers';
+    const runtime = ['docker', 'panel'].includes(env.__RUNTIME) ? env.__RUNTIME : 'workers';
     return new Response(renderSetup({ workerName, host, runtime }), { status: 503, headers: htmlHeaders() });
   }
   if (!authed) return new Response(renderLogin({ weak: env.ADMIN_PASSWORD === 'nav-admin' }), { headers: htmlHeaders() });

@@ -1001,9 +1001,14 @@ a{display:inline-block;margin-top:18px;color:#9ec1ff;font-size:13px}</style></he
 /* 没有配置 ADMIN_PASSWORD 时的引导页：直接给出可照着点的步骤，而不是只丢一条命令 */
 export function renderSetup({ workerName = '', host = '', hasDefaultPwd = false, runtime = 'workers' } = {}) {
   const name = workerName || 'cf-nav';
+  const panel = runtime === 'panel';
   const docker = runtime === 'docker';
 
-  const head = docker
+  const head = panel
+    ? `<h1>给部署加一个后台密码</h1>
+  <p class="lead">站点已经跑起来了，但面板的环境变量里还没有 <code>ADMIN_PASSWORD</code>，所以后台进不去。
+  在 Environment 里加一条、保存后会自动重启，就好了。</p>`
+    : docker
     ? `<h1>给容器加一个后台密码</h1>
   <p class="lead">站点已经跑起来了，但容器里没有 <code>ADMIN_PASSWORD</code> 环境变量，所以后台进不去。
   加上它、重启容器就正常了。</p>`
@@ -1011,7 +1016,24 @@ export function renderSetup({ workerName = '', host = '', hasDefaultPwd = false,
   <p class="lead">站点已经跑起来了。后台需要 <code>ADMIN_PASSWORD</code> 这个 Secret 才能登录，
   而现在 Worker 里读不到它 —— 通常是部署时那一栏留空了。设好之后本页即可正常登录。</p>`;
 
-  const steps = docker
+  const steps = panel
+    ? `<ol>
+    <li><b>打开部署的 Environment 标签</b><span>就在控制台 / Files 旁边的 Environment（环境变量），需要 Environments 或 Manage 权限</span></li>
+    <li><b>点 Add variable 新增一条</b><span>Key 填 <code>ADMIN_PASSWORD</code>，Value 填你想用的密码，把 <code>Secret</code> 勾上，点保存</span></li>
+    <li><b>等它自动重启后刷新本页</b><span>保存环境变量会重启部署，几秒后重新打开 <code>/admin</code> 就能登录了</span></li>
+  </ol>
+
+  <p class="note"><b>数据放在哪：</b>站点数据存在部署目录里的 <code>/home/container/data/kv.json</code>。
+重启、从 GitHub 拉取新提交都不会动它（仓库里没有这个文件，拉取只覆盖仓库跟踪的文件）。
+免费套餐 512 MB 存储够用；别在 Files 里点「Delete all files」，那会把数据一起清掉。</p>
+
+  <details>
+    <summary>或者切到 Raw .env 视图一次粘贴</summary>
+    <pre>ADMIN_PASSWORD=换成你的密码
+# 可选：Cookie 签名密钥，不填就由密码派生
+# SESSION_SECRET=随便一串随机字符</pre>
+  </details>`
+    : docker
     ? `<ol>
     <li><b>停掉当前容器</b><span><code>docker stop cf-nav && docker rm cf-nav</code></span></li>
     <li><b>带环境变量重新启动</b><span>在 <code>docker run</code> 或 compose 里加 <code>-e ADMIN_PASSWORD=你的密码</code></span></li>
@@ -1050,7 +1072,7 @@ npx wrangler secret put ADMIN_PASSWORD
 # 回车后粘贴密码，看到 Success 即生效</pre>
   </details>`;
 
-  const acts = docker
+  const acts = docker || panel
     ? `<div class="acts">
     <a class="btn primary" href="/admin">重新打开后台</a>
     <a class="btn" href="/">返回首页</a>

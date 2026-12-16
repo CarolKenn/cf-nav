@@ -4,7 +4,8 @@
 **代码跑在 Cloudflare Workers，数据存在 Cloudflare KV**，没有服务器、没有数据库、没有构建步骤。
 登录后可以**直接在首页改卡片**（新增 / 修改 / 删除），不用每次进后台。
 后台还能把数据**定时备份到自己的 WebDAV**（坚果云 / Nextcloud / 群晖 / Alist）。
-不想用 Cloudflare 也行：仓库带 `Dockerfile`，镜像由 Actions 构建推到 GHCR，`docker run` 一条命令就能跑起来。
+不想用 Cloudflare 也行：仓库带 `Dockerfile`，镜像由 Actions 构建推到 GHCR，`docker run` 一条命令就能跑起来；
+或者当作普通 Node 程序放到 Bot-Hosting.net 这类面板托管里（见「六、面板托管」）。
 
 [![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/CarolKenn/cf-nav)
 
@@ -126,7 +127,42 @@ push 到 main 后 `.github/workflows/docker.yml` 会重建并推 `latest`，进�
 > ```
 > 私有包这里会返回 `DENIED`，公开包会返回一长串 token。（直接 `curl` manifest 拿到 401 是正常的，那只是 GHCR 的 token 握手。）
 
-## 六、本地开发
+## 六、面板托管（Bot-Hosting.net 等）
+
+没有 Cloudflare 账号、也不想自己开机器：这个项目是**零运行时依赖**的 Node 程序，可以直接放进
+[Bot-Hosting.net](https://bot-hosting.net) 的「Application」部署。免费套餐够用（256 MB 内存 / 512 MB 存储，
+不休眠，每 4 天去 Billing 页手动续期一次）。
+注意别选成 Static Site / PHP Site 这类「Service」——它们是纯静态 / PHP，跑不了 Node 服务端。
+
+1. **新建部署**：`New deployment` → 类型选 **Application** → 来源选 **GitHub**，粘贴仓库地址
+   `https://github.com/CarolKenn/cf-nav`（或用 Connect GitHub 选自己的 fork），Branch 选 `main`，
+   Runtime 选 **Node.js**（默认 24，≥ 20 都行），Resources 保持最小档即可。
+2. **Startup 标签**（关键两步，不对会报 `Cannot find module` 或白占 200 MB 空间）：
+   - **Entry file** 填 `server.mjs`（默认是 `index.js`，本项目的入口叫 `server.mjs`）
+   - **Start command** 从 Default 改成 **Override**，填：
+     ```bash
+     cd /home/container && exec node server.mjs
+     ```
+     默认的 Node 启动命令会先跑 `npm install`，而 `devDependencies` 里的 wrangler 有 200 MB+（只给 Cloudflare 部署用）。
+     覆盖后跳过安装直接起服务——业务代码零依赖，一个包都不用装。
+3. **Environment 标签**：`Add variable`，Key 填 `ADMIN_PASSWORD`，Value 填后台密码，**勾上 Secret**，保存（会自动重启）。
+   可选再配 `SESSION_SECRET`（Cookie 签名密钥，不填就由密码派生）。
+4. **Domains 标签**：一键激活免费 HTTPS 子域名（`xxx.apps.bot-hosting.cloud`），它转发到面板分配给部署的主端口。
+   程序会自动读面板注入的 `SERVER_PORT` 来监听，不用手填端口。
+5. 打开那个 `*.apps.bot-hosting.cloud` 地址就是首页，`/admin` 登录后台。
+
+数据与更新：
+
+- 数据落在部署里的 `/home/container/data/kv.json`（`server.mjs` 默认 `DATA_DIR=./data`）。
+  重启、从 GitHub 拉新代码都不会动它（仓库不含该文件，拉取只覆盖 Git 跟踪的文件）；想换位置加环境变量 `DATA_DIR`。
+  别在 Files 里点「Delete all files」，那会把数据一起清掉。
+- 更新代码：面板里点 **Pull now** 或 Restart（开了 *Pull automatically at every restart* 就自动拉取）；只推 GitHub 不会自动重启。
+- 后台的 **WebDAV 备份**和**本地备份**在这里同样能用；自动备份由容器内每 30 分钟的定时器检查（不再是 Cloudflare Cron）。
+- 面板的反向代理会带 `X-Forwarded-Host` / `X-Forwarded-Proto`，程序会识别它们，HTTPS 访问下登录 Cookie 自动带 `Secure`。
+- 忘记配置 `ADMIN_PASSWORD` 时，`/admin` 引导页会直接给出「Environment → Add variable」的步骤。
+- 这是免费的小规格容器：个人导航站没压力，但别拿它做公网大流量图床（背景图存在 KV 的 JSON 里，上限约 1.5 MB）。
+
+## 七、本地开发
 
 ```bash
 cp .dev.vars.example .dev.vars   # 里面写 ADMIN_PASSWORD=你的密码
@@ -147,7 +183,7 @@ Docker 版可以本地直接跑：`PORT=8787 DATA_DIR=./data ADMIN_PASSWORD=nav-
 npm run test:backup
 ```
 
-## 七、数据结构
+## 八、数据结构
 
 KV 里有三个键：
 
@@ -189,7 +225,7 @@ KV 里有三个键：
 npx wrangler kv key put --binding=NAV site --path=./site.json
 ```
 
-## 八、WebDAV 备份
+## 九、WebDAV 备份
 
 后台 `/admin` 里的「WebDAV 备份」卡片，可以把数据定时备份到坚果云 / Nextcloud / 群晖 / Alist / 自建 WebDAV 等任何标准 WebDAV 目录。
 
@@ -233,7 +269,7 @@ npx wrangler kv key put --binding=NAV site --path=./site.json
 - 全部走 `fetch` + `Blob`，不需要后端存文件，Workers / Docker 行为一致
 - 换服务器、重装、给朋友复制一份配置时用它；要**连背景一起搬**就用「JSON 导入 / 导出」里的「导出当前数据」
 
-## 九、接口
+## 十、接口
 
 | 方法 | 路径 | 说明 |
 | --- | --- | --- |
@@ -255,7 +291,7 @@ npx wrangler kv key put --binding=NAV site --path=./site.json
 | POST | `/api/hit` | `{id}` 记录点击；`{id:null}` 计一次 PV |
 | GET | `/healthz` | 健康检查，返回边缘节点 colo |
 
-## 十、实现要点
+## 十一、实现要点
 
 - **零构建**：CSS/JS 以字符串内联在 `page.js` / `admin.js` 里，`wrangler deploy` 只打一个 ESM 入口，不用 Vite / webpack。
 - **无框架**：前台约 450 行原生 JS，负责时钟、搜索（名称/描述/分组/网址全匹配，`/` 聚焦，`Esc` 清空，`Enter` 打开第一个结果）、点击上报（`sendBeacon`）、以及首页的卡片增删改。
@@ -271,7 +307,7 @@ npx wrangler kv key put --binding=NAV site --path=./site.json
   `server.mjs` 把 Worker 的 `fetch` 入口挂到 Node 的 `http` 上，用 `kv.json` 顶替 KV，用 `setInterval` 顶替 Cron，
   所以 Docker 版和 Workers 版的行为一致，没有第二套业务代码。
 
-## 十一、注意事项
+## 十二、注意事项
 
 - **KV 是最终一致的**（同一键的写入跨区域生效约 60 秒）。后台改完立刻刷新其他区域的边缘节点可能看到旧内容，属正常现象；`/api/admin/site` 始终直读。
 - **计数是读-改-写**：高并发下 PV 可能有少量丢失。要精确计数请换 Durable Object（一个 DO 实例 + 一次写），其余代码不用动。

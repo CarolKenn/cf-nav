@@ -4,6 +4,7 @@
 //   - Cloudflare 的 Cron Trigger 用 setInterval 模拟（每 30 分钟检查一次，是否真跑看后台配置）
 // 环境变量：
 //   PORT            监听端口，默认 8787
+//   SERVER_PORT     面板托管平台（Bot-Hosting / Pterodactyl 类）注入的主端口，优先于 PORT
 //   DATA_DIR        KV 文件所在目录，默认 ./data（镜像里是 /data）
 //   ADMIN_PASSWORD  后台密码，必填
 //   SESSION_SECRET  可选，签名密钥（默认由密码派生）
@@ -13,7 +14,9 @@ import { accessSync, constants, existsSync, mkdirSync, readFileSync, renameSync,
 import { join } from 'node:path';
 import worker from './src/index.js';
 
-const PORT = Number(process.env.PORT || 8787);
+// 面板托管平台（Bot-Hosting.net / Pterodactyl 类）只认 SERVER_PORT，且它是主端口，优先用它
+const PORT = Number(process.env.SERVER_PORT || process.env.PORT || 8787);
+const ON_PANEL = Boolean(process.env.SERVER_PORT);
 const DATA_DIR = process.env.DATA_DIR || join(process.cwd(), 'data');
 const KV_FILE = join(DATA_DIR, 'kv.json');
 
@@ -68,7 +71,7 @@ const env = {
   NAV,
   ADMIN_PASSWORD: process.env.ADMIN_PASSWORD || '',
   SESSION_SECRET: process.env.SESSION_SECRET || '',
-  __RUNTIME: 'docker',
+  __RUNTIME: ON_PANEL ? 'panel' : 'docker',
 };
 
 const ctx = {
@@ -79,8 +82,13 @@ const ctx = {
 };
 
 const server = http.createServer(async (req, res) => {
-  const host = req.headers.host || `localhost:${PORT}`;
-  const url = new URL(req.url || '/', `http://${host}`);
+  // 反向代理后面（面板的免费 HTTPS 子域名 / 宝塔 / Nginx）按转发头还原真实协议与域名，
+  // 这样登录 Cookie 的 Secure 标记和页面里的链接/表单都跟浏览器看到的一致。
+  const fwdHost = req.headers['x-forwarded-host'];
+  const host = String(fwdHost || req.headers.host || `localhost:${PORT}`).split(',')[0].trim();
+  const fwdProto = String(req.headers['x-forwarded-proto'] || '').split(',')[0].trim();
+  const proto = fwdProto === 'https' ? 'https' : 'http';
+  const url = new URL(req.url || '/', `${proto}://${host}`);
 
   const headers = new Headers();
   for (const [k, v] of Object.entries(req.headers)) if (typeof v === 'string') headers.set(k, v);
@@ -119,10 +127,14 @@ const server = http.createServer(async (req, res) => {
 });
 
 server.listen(PORT, () => {
-  console.log(`cf-nav (docker) → http://localhost:${PORT}`);
+  console.log(`cf-nav (${ON_PANEL ? 'panel' : 'docker'}) → http://localhost:${PORT}`);
   console.log(`KV 文件：${KV_FILE}`);
   if (!env.ADMIN_PASSWORD) {
-    console.warn('⚠ 没有设置 ADMIN_PASSWORD，后台会一直停在引导页。加上 -e ADMIN_PASSWORD=你的密码 再启动。');
+    console.warn(
+      ON_PANEL
+        ? '⚠ 没有设置 ADMIN_PASSWORD：找到面板的 Environment 标签，加一条 ADMIN_PASSWORD（勾上 Secret）并保存。'
+        : '⚠ 没有设置 ADMIN_PASSWORD，后台会一直停在引导页。加上 -e ADMIN_PASSWORD=你的密码 再启动。'
+    );
   }
 });
 
