@@ -195,6 +195,70 @@ const ADMIN_JS = `
   bind('f-groups', 'groupOrder');
   bind('f-stats', 'showStats', true);
 
+  /* ───────────── 访问验证（隐私保护） ───────────── */
+  var A = window.__AUTH__ || {};
+  function showAuth(auth){
+    if (auth) A = auth;
+    var st = document.getElementById('a-stat');
+    var userEl = document.getElementById('a-user');
+    var passEl = document.getElementById('a-pass');
+    var offBtn = document.getElementById('a-off');
+    if (!st) return;
+    if (A.enabled) {
+      if (userEl && document.activeElement !== userEl) userEl.value = A.username || '';
+      if (passEl) { passEl.value = ''; passEl.placeholder = '留空表示不修改密码'; }
+      var src = A.source === 'env'
+        ? '来自环境变量 ACCESS_USERNAME / ACCESS_PASSWORD；在这里保存会用后台配置覆盖它'
+        : '后台配置（存 KV）';
+      st.innerHTML = '<b>已开启</b> · 用户名：<b>' + esc(A.username || '') + '</b> · ' + esc(src);
+      if (offBtn) offBtn.style.display = '';
+    } else {
+      if (userEl) userEl.value = '';
+      if (passEl) { passEl.value = ''; passEl.placeholder = '至少 6 位'; }
+      st.innerHTML = '<span class="bad">未开启</span> · 任何知道网址的人都能直接打开首页';
+      if (offBtn) offBtn.style.display = 'none';
+    }
+  }
+  showAuth();
+
+  function authCall(method, payload, okMsg){
+    return fetch('/api/admin/auth', {
+      method: method,
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(payload || {})
+    }).then(function(r){
+      return r.json().then(function(d){ return { ok: r.ok, d: d }; });
+    }).then(function(res){
+      if (!res.ok || !res.d.ok) throw new Error(res.d.error || 'HTTP 请求失败');
+      showAuth(res.d.auth);
+      if (okMsg) toast(okMsg);
+    });
+  }
+
+  var authSave = document.getElementById('a-save');
+  if (authSave) authSave.addEventListener('click', function(){
+    var btn = this;
+    var userEl = document.getElementById('a-user');
+    var passEl = document.getElementById('a-pass');
+    var payload = { username: (userEl.value || '').trim() };
+    var pw = passEl.value || '';
+    if (pw) payload.password = pw;
+    btn.disabled = true; btn.textContent = '保存中…';
+    authCall('PUT', payload, '访问验证已保存')
+      .catch(function(e){ toast('保存失败：' + e.message); })
+      .then(function(){ btn.disabled = false; btn.textContent = '保存访问验证'; });
+  });
+
+  var authOff = document.getElementById('a-off');
+  if (authOff) authOff.addEventListener('click', function(){
+    if (!confirm('关闭后任何知道网址的人都能直接打开首页，确定关闭访问验证？')) return;
+    var btn = this;
+    btn.disabled = true; btn.textContent = '关闭中…';
+    authCall('PUT', { clear: true }, '访问验证已关闭')
+      .catch(function(e){ toast('操作失败：' + e.message); })
+      .then(function(){ btn.disabled = false; btn.textContent = '关闭访问验证'; });
+  });
+
   /* ───────────── WebDAV 备份 ───────────── */
   var B = window.__BACKUP__ || {};
   var $ = function(id){ return document.getElementById(id); };
@@ -498,9 +562,10 @@ document.getElementById('loginForm').addEventListener('submit', function(e){
 </script></body></html>`;
 }
 
-export function renderAdmin({ site, backup = {} }) {
+export function renderAdmin({ site, backup = {}, auth = {} }) {
   const boot = JSON.stringify(site).replace(/</g, '\\u003c');
   const bootBackup = JSON.stringify(backup).replace(/</g, '\\u003c');
+  const bootAuth = JSON.stringify(auth).replace(/</g, '\\u003c');
   return `<!DOCTYPE html>
 <html lang="zh-CN"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
@@ -527,6 +592,20 @@ export function renderAdmin({ site, backup = {} }) {
         显示「站点概览」指标
       </label>
     </div>
+  </section>
+
+  <section class="card">
+    <h2>访问验证 <small>开启后需用户名 + 密码才能打开首页 · 保护隐私</small></h2>
+    <div class="grid2">
+      <label>用户名<input type="text" id="a-user" maxlength="40" autocomplete="off" placeholder="例如 admin"></label>
+      <label>密码<input type="password" id="a-pass" maxlength="128" autocomplete="new-password" placeholder="至少 6 位"></label>
+    </div>
+    <p class="hint">开启后，访问首页会先停在访问验证页，输入正确的用户名和密码才显示内容；后台仍用 ADMIN_PASSWORD 登录，已登录后台的浏览器可直接查看首页。密码只保存加盐哈希，不会回传浏览器；留空密码表示不修改已保存的密码。本地 / WebDAV 备份不包含访问验证信息，恢复备份不会改动它。</p>
+    <div class="btnrow">
+      <button class="btn primary" id="a-save" type="button">保存访问验证</button>
+      <button class="btn" id="a-off" type="button">关闭访问验证</button>
+    </div>
+    <div class="bstat" id="a-stat"></div>
   </section>
 
   <section class="card">
@@ -583,6 +662,7 @@ export function renderAdmin({ site, backup = {} }) {
 <div id="toast"></div>
 <script>window.__EDIT__=${boot};</script>
 <script>window.__BACKUP__=${bootBackup};</script>
+<script>window.__AUTH__=${bootAuth};</script>
 <script>${ADMIN_JS}</script>
 </body></html>`;
 }

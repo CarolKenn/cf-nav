@@ -4,6 +4,8 @@
 **代码跑在 Cloudflare Workers，数据存在 Cloudflare KV**，没有服务器、没有数据库、没有构建步骤。
 登录后可以**直接在首页改卡片**（新增 / 修改 / 删除），不用每次进后台。
 后台还能把数据**定时备份到自己的 WebDAV**（坚果云 / Nextcloud / 群晖 / Alist）。
+需要隐私保护时，可以再开一层**用户名 + 密码访问验证**（见「访问验证」小节）：
+没通过验证的访客只看到一张登录卡片，看不到导航内容和任何站点数据。
 不想用 Cloudflare 也行：仓库带 `Dockerfile`，镜像由 Actions 构建推到 GHCR，`docker run` 一条命令就能跑起来；
 或者当作普通 Node 程序放到 Bot-Hosting.net 这类面板托管里（见「六、面板托管」）。
 
@@ -37,6 +39,7 @@
 | --- | --- | --- |
 | 新增 / 修改 / 删除某个网址 | 首页右下角 **✎** 进入编辑模式，点卡片直接改 | 不需要，存 KV 即时生效 |
 | 站点标题、分组、批量排序 | 打开 `/admin` 后台改，点保存 | 不需要，存 KV 即时生效 |
+| 开启 / 修改 / 关闭访问验证（隐私保护） | `/admin` →「访问验证」填用户名密码保存 / 关闭 | 不需要，存 KV 即时生效 |
 | 备份配置、立即备份 / 恢复 | `/admin` 底部「WebDAV 备份」卡片 | 不需要，配置存 KV |
 | 把数据存到自己电脑 / 换机器 | `/admin` →「本地备份」→ 下载 / 从文件恢复 | 不需要，删的是 KV 里的数据 |
 | 页面样式、交互、接口逻辑 | 在 GitHub 网页上直接编辑 `src/*.js` 并提交 | 自动部署，约 1 分钟 |
@@ -64,6 +67,27 @@
 - `Esc` 退出编辑模式 / 关闭弹窗；`/` 仍然是聚焦搜索
 
 > 编辑模式是给「自己用」的场景设计的：登录用的 Cookie 就是后台那一份，7 天有效。别把浏览器会话借给别人。
+
+## 访问验证（隐私保护，可选）
+
+想让导航页不公开、只有拿到账号的人才能看：打开 `/admin` → **访问验证** 卡片 →
+
+1. 填 **用户名**（不能有空格，最长 40 字符）和 **密码**（至少 6 位），点「保存访问验证」
+2. 打开首页 `/`：未验证的访客只会看到一张深色登录卡片（不泄露标题、应用、统计等任何数据），输入正确的用户名 + 密码才显示导航页
+3. 想关掉：`/admin` →「关闭访问验证」，首页立刻恢复公开
+
+细节：
+
+- **验证通过后只是访客**：能看首页、用搜索，点 ✎ 仍会跳到 `/admin` 要求输入 `ADMIN_PASSWORD`，不能直接改卡片；后台已登录的浏览器会自动通过访问验证，可以直接看也能编辑
+- **访客会话**：`nav_view` Cookie，HttpOnly + SameSite=Lax，7 天有效，HTTPS 下自动带 Secure；右下角会多一枚 ⏻ 图标可退出登录（同时清掉后台会话）
+- **改用户名或改密码后旧会话立即失效**，需要重新登录；改密码时把密码框留空 = 只改用户名、沿用原密码
+- **密码只存加盐哈希**：PBKDF2-HMAC-SHA256，100000 次迭代（Cloudflare Workers 的 WebCrypto 上限），16 字节随机盐，只存 KV 的 `auth` 键；接口不会回传哈希或明文，后台也只显示「已设置」
+- **不进备份**：WebDAV / 本地备份都不包含访问验证信息，恢复备份不会关闭或改动它（避免拿到备份文件的人绕过访问验证）
+- **环境变量方式（可选）**：在部署环境里设 `ACCESS_USERNAME` + `ACCESS_PASSWORD`（两个都非空才生效）也能开启；
+  适合 Docker / 面板 / Cloudflare Secrets 统一管理。**但后台「保存 / 关闭」的配置优先级更高**：
+  在后台保存会覆盖环境变量，点关闭后即使环境变量还在也保持关闭
+- 提示：所有接口都走 HTTPS；如果站点在公网，`ADMIN_PASSWORD` 和访问验证密码都别用示例值或太短。失败尝试会延迟 300ms 返回，但仍建议用长密码
+- 接口：`POST /api/access/login`（`{username, password}` 换 `nav_view` Cookie）、`POST /api/access/logout`（清除 `nav_view` 与 `nav_session`）、`GET/PUT /api/admin/auth`（后台读取状态 / 保存 / `{clear:true}` 关闭）
 
 ## 四、手动部署（命令行，可选）
 
@@ -104,7 +128,7 @@ docker run -d --name cf-nav \
 | 镜像 | `ghcr.io/carolkenn/cf-nav:latest`；另有 `:sha-ab12cd3`，打 tag 时还会出 `:v1.2.3` |
 | 端口 | 容器内固定 8787，宿主机映射随意；`PORT` 环境变量可改容器内端口 |
 | 数据 | 全部在 `/data/kv.json`，**务必挂卷**，否则删容器等于删数据 |
-| 变量 | `ADMIN_PASSWORD`（必填，不填会停在引导页）、`SESSION_SECRET`（可选，Cookie 签名密钥） |
+| 变量 | `ADMIN_PASSWORD`（必填，不填会停在引导页）、`SESSION_SECRET`（可选，Cookie 签名密钥）、`ACCESS_USERNAME` / `ACCESS_PASSWORD`（可选，开启访问验证，后台配置优先） |
 | 自动备份 | 容器内每 30 分钟查一次，后台填了「自动备份间隔」就会到点上传 |
 | 健康检查 | 镜像内置 `HEALTHCHECK` 打 `/healthz`，`docker ps` 里能看到 healthy |
 
@@ -147,6 +171,8 @@ push 到 main 后 `.github/workflows/docker.yml` 会重建并推 `latest`，进�
      覆盖后跳过安装直接起服务——业务代码零依赖，一个包都不用装。
 3. **Environment 标签**：`Add variable`，Key 填 `ADMIN_PASSWORD`，Value 填后台密码，**勾上 Secret**，保存（会自动重启）。
    可选再配 `SESSION_SECRET`（Cookie 签名密钥，不填就由密码派生）。
+   想开启首页访问验证，也可以在这里加 `ACCESS_USERNAME` / `ACCESS_PASSWORD`（都勾 Secret）；
+   或者直接进后台「访问验证」卡片设置（后台配置优先于环境变量）。
 4. **Domains 标签**：一键激活免费 HTTPS 子域名（`xxx.apps.bot-hosting.cloud`），它转发到面板分配给部署的主端口。
    程序会自动读面板注入的 `SERVER_PORT` 来监听，不用手填端口。
 5. 打开那个 `*.apps.bot-hosting.cloud` 地址就是首页，`/admin` 登录后台。
@@ -183,15 +209,22 @@ Docker 版可以本地直接跑：`PORT=8787 DATA_DIR=./data ADMIN_PASSWORD=nav-
 npm run test:backup
 ```
 
+访问验证也有端到端测试（内存 KV 模拟，覆盖开启 / 登录 / 改密 / 改用户名 / 退出 / 关闭 / 环境变量回退 / 篡改 Cookie）：
+
+```bash
+npm run test:auth
+```
+
 ## 八、数据结构
 
-KV 里有三个键：
+KV 里有四个键：
 
 | key      | 内容 |
 | -------- | ---- |
 | `site`   | 站点配置 + 应用列表（JSON） |
 | `stats`  | 访问计数：`{ pv, hits: { appId: 次数 }, updated }` |
 | `backup` | WebDAV 备份配置与上次结果（含密码，**不对外暴露**） |
+| `auth`   | 访问验证配置：`{ username, salt, hash, iter, algo }` 或 `{ disabled: true }`（**只存哈希，永不回传**） |
 
 `site` 的结构：
 
@@ -273,11 +306,14 @@ npx wrangler kv key put --binding=NAV site --path=./site.json
 
 | 方法 | 路径 | 说明 |
 | --- | --- | --- |
-| GET | `/` | 导航首页（服务端渲染） |
+| GET | `/` | 导航首页；开启访问验证且未登录时返回访问验证页 |
 | GET | `/admin` | 后台（未登录显示登录页） |
-| GET | `/api/site` | 读取当前站点 JSON（公开） |
-| POST | `/api/login` | `{password}` → 下发 HttpOnly 会话 Cookie（7 天） |
-| POST | `/api/logout` | 清除会话 |
+| GET | `/api/site` | 读取当前站点 JSON（未开启访问验证时公开；开启后需访客或后台登录） |
+| POST | `/api/login` | 后台登录：`{password}` → 下发 `nav_session` Cookie（7 天） |
+| POST | `/api/logout` | 清除后台会话（同时清 `nav_view`） |
+| POST | `/api/access/login` | 访客登录：`{username, password}` → 下发 `nav_view` Cookie（7 天） |
+| POST | `/api/access/logout` | 退出登录，清除 `nav_view` 与 `nav_session` |
+| GET/PUT | `/api/admin/auth` | 读取 / 保存访问验证配置，`{clear:true}` 关闭（需后台登录） |
 | GET/PUT | `/api/admin/site` | 读取 / 整体保存站点（需登录） |
 | POST | `/api/admin/apps` | 新增一条应用（需登录），body 同下面的字段 |
 | PATCH | `/api/admin/apps/:id` | 改一条应用的部分字段（需登录） |
@@ -301,6 +337,7 @@ npx wrangler kv key put --binding=NAV site --path=./site.json
 - **角落只有两枚小图标**：右下角固定 36×36 的圆角方块 —— ⚙ 直达后台（仅登录后出现）、✎ 切换编辑模式（编辑中变绿色 ✓），
   都只有 `title` / `aria-label` 没有文字，`right/bottom` 各留 16px，窄屏缩到 34×34 / 12px，不占版面也不挡内容。
 - **鉴权**：HMAC-SHA256 签名的无状态 Cookie（`v1.<exp>.<sig>`），密钥由 `ADMIN_PASSWORD`（或单独的 `SESSION_SECRET`）派生，不落库；密码与签名比对都用定长逐字节比较。仍在用示例密码 `nav-admin` 时，登录页会给出警告。
+- **访问验证**：`auth` KV 键存用户名 + PBKDF2-SHA256（100000 次迭代，Workers WebCrypto 上限）哈希 + 随机盐；访客 Cookie `nav_view` 与后台 `nav_session` 分开，签名密钥混入账号/密码指纹，改密或改用户名后旧 Cookie 立即失效；验证页为静态模板，不含任何站点数据。
 - **指标卡片**：应用数、分组数、PV 来自 KV；边缘节点取自 `request.cf.colo`；KV 读取耗时实测（`performance.now()`，亚毫秒精度）。
 - **安全头**：`nosniff`、`referrer-policy`、CSP（只允许 self + inline 样式脚本，图片放开任意 https 域名便于图标）。
 - **一套代码两种运行时**：`src/` 里只有 Web 标准 API（`fetch`、`Request`/`Response`、`crypto.subtle`、`TextEncoder`）。

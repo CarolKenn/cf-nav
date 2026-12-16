@@ -8,6 +8,7 @@
 //   DATA_DIR        KV 文件所在目录，默认 ./data（镜像里是 /data）
 //   ADMIN_PASSWORD  后台密码，必填
 //   SESSION_SECRET  可选，签名密钥（默认由密码派生）
+//   ACCESS_USERNAME / ACCESS_PASSWORD  可选，访问验证（也可在后台「访问验证」里设置，后台设置优先）
 
 import http from 'node:http';
 import { accessSync, constants, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
@@ -71,6 +72,8 @@ const env = {
   NAV,
   ADMIN_PASSWORD: process.env.ADMIN_PASSWORD || '',
   SESSION_SECRET: process.env.SESSION_SECRET || '',
+  ACCESS_USERNAME: process.env.ACCESS_USERNAME || '',
+  ACCESS_PASSWORD: process.env.ACCESS_PASSWORD || '',
   __RUNTIME: ON_PANEL ? 'panel' : 'docker',
 };
 
@@ -111,9 +114,14 @@ const server = http.createServer(async (req, res) => {
   try {
     const response = await worker.fetch(request, env, ctx);
     const out = {};
+    // 退出登录会同时清 nav_view / nav_session 两枚 Cookie：Node 端必须按数组回传多条 Set-Cookie，
+    // 否则 Headers.forEach 会把它们拼成一条，浏览器只认到第一枚
+    const setCookies = typeof response.headers.getSetCookie === 'function' ? response.headers.getSetCookie() : [];
     response.headers.forEach((v, k) => {
+      if (k.toLowerCase() === 'set-cookie' && setCookies.length) return;
       out[k] = v;
     });
+    if (setCookies.length) out['set-cookie'] = setCookies;
     // Node 会拒绝 content-length + 分块混用之外的一些组合，交给它自己算
     delete out['content-encoding'];
     res.writeHead(response.status, out);

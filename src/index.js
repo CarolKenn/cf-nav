@@ -1,6 +1,7 @@
 import { DEFAULT_SITE, normalizeSite } from './defaults.js';
-import { renderPage, renderMessage, renderSetup } from './page.js';
+import { renderGate, renderPage, renderMessage, renderSetup } from './page.js';
 import { renderAdmin, renderLogin } from './admin.js';
+import { authFingerprint, disableAuth, loadAuth, publicAuth, saveAuth, verifyAccess } from './auth.js';
 import {
   applyBackup,
   autoBackupIfDue,
@@ -17,6 +18,7 @@ import {
 const SITE_KEY = 'site';
 const STATS_KEY = 'stats';
 const COOKIE = 'nav_session';
+const VIEW_COOKIE = 'nav_view';
 const MAX_AGE = 60 * 60 * 24 * 7; // 7 天
 const MAX_BACKUP_BYTES = 10 * 1024 * 1024; // 本地上传的备份文件上限 10 MB
 
@@ -73,6 +75,12 @@ export default {
 /* ───────────────────────────── 页面 ───────────────────────────── */
 
 async function handleHome(request, env) {
+  const admin = await isAuthed(request, env);
+  const gate = await loadAuth(env);
+  // 后台已登录也算通过访问验证；没开启访问验证时和以前一样直接公开
+  const viewer = gate.enabled ? admin || (await isViewAuthed(request, env, gate)) : true;
+  if (!viewer) return new Response(renderGate(), { headers: htmlHeaders() });
+
   const started = performance.now();
   let site = DEFAULT_SITE;
   let latency = null;
@@ -97,7 +105,8 @@ async function handleHome(request, env) {
 
   const html = renderPage({
     site,
-    canEdit: await isAuthed(request, env),
+    canEdit: admin,
+    gateEnabled: gate.enabled,
     stats: {
       pv: Number(stats.pv || 0),
       colo: request.cf?.colo || 'CF',
@@ -121,7 +130,8 @@ async function handleAdmin(request, env) {
 
   const site = await loadSite(env);
   const backup = publicBackup(await loadBackup(env));
-  return new Response(renderAdmin({ site, backup }), { headers: htmlHeaders() });
+  const auth = await publicAuth(env);
+  return new Response(renderAdmin({ site, backup, auth }), { headers: htmlHeaders() });
 }
 
 /* ───────────────────────────── API ───────────────────────────── */
@@ -131,6 +141,7 @@ async function handleApi(request, env, url, ctx) {
   const method = request.method;
 
   if (path === '/api/site' && method === 'GET') {
+    if (!(await canView(request, env))) return json({ ok: false, error: '未登录' }, 401);
     const site = await loadSite(env);
     return json({ ok: true, site });
   }
@@ -151,8 +162,31 @@ async function handleApi(request, env, url, ctx) {
   }
 
   if (path === '/api/logout' && method === 'POST') {
+    return clearSessionCookies(request);
+  }
+
+  /* 访问验证（隐私保护）：访客用用户名 + 密码换一枚 nav_view Cookie */
+  if (path === '/api/access/login' && method === 'POST') {
+    const auth = await loadAuth(env);
+    if (!auth.enabled) return json({ ok: false, error: '未开启访问验证' }, 400);
+    const body = await readJson(request);
+    const ok = await verifyAccess(auth, body.username, body.password);
+    if (!ok) {
+      // 失败时稍等一下，拖慢暴力尝试
+      await new Promise((resolve) => setTimeout(resolve, 300));
+      return json({ ok: false, error: '用户名或密码不正确' }, 401);
+    }
+    const token = await issueViewToken(env, auth);
     const secure = new URL(request.url).protocol === 'https:' ? '; Secure' : '';
-    return json({ ok: true }, 200, { 'set-cookie': `${COOKIE}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0${secure}` });
+    return json(
+      { ok: true },
+      200,
+      { 'set-cookie': `${VIEW_COOKIE}=${token}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${MAX_AGE}${secure}` }
+    );
+  }
+
+  if (path === '/api/access/logout' && method === 'POST') {
+    return clearSessionCookies(request);
   }
 
   if (path === '/api/admin/site') {
@@ -260,6 +294,23 @@ async function handleApi(request, env, url, ctx) {
       try {
         const site = await applyBackup(env, data);
         return json({ ok: true, site, apps: site.apps.length });
+      } catch (err) {
+        return json({ ok: false, error: err.message }, 400);
+      }
+    }
+  }
+
+  /* 访问验证配置（需后台登录）：读取状态 / 保存用户名密码 / 关闭 */
+  if (path === '/api/admin/auth') {
+    if (!(await isAuthed(request, env))) return json({ ok: false, error: '未登录' }, 401);
+    if (method === 'GET') return json({ ok: true, auth: await publicAuth(env) });
+    if (method === 'PUT' || method === 'POST') {
+      if (!env.NAV) return json({ ok: false, error: '未绑定 KV：请配置 [[kv_namespaces]] 并创建 NAV' }, 500);
+      const body = await readJson(request);
+      try {
+        if (body.clear) await disableAuth(env);
+        else await saveAuth(env, { username: body.username, password: body.password });
+        return json({ ok: true, auth: await publicAuth(env) });
       } catch (err) {
         return json({ ok: false, error: err.message }, 400);
       }
@@ -424,7 +475,56 @@ async function isAuthed(request, env) {
   return safeEqual(sig, b64url(expect));
 }
 
+/* 访客会话：Cookie 名和后台分开（nav_view），签名密钥混入账号/密码指纹，
+   改用户名、改密码或关闭再开启后旧 Cookie 立即失效 */
+async function viewKey(env, auth) {
+  const fp = await authFingerprint(auth);
+  return hmacKey(`${sessionSecret(env)}|view|${fp}`);
+}
+
+async function issueViewToken(env, auth) {
+  const exp = Math.floor(Date.now() / 1000) + MAX_AGE;
+  const payload = `v1.${exp}`;
+  const key = await viewKey(env, auth);
+  const sig = new Uint8Array(await crypto.subtle.sign('HMAC', key, enc.encode(payload)));
+  return `${payload}.${b64url(sig)}`;
+}
+
+async function isViewAuthed(request, env, auth) {
+  if (!auth || !auth.enabled) return false;
+  const raw = parseCookies(request.headers.get('cookie') || '')[VIEW_COOKIE];
+  if (!raw) return false;
+  const parts = raw.split('.');
+  if (parts.length !== 3) return false;
+  const [ver, expStr, sig] = parts;
+  const exp = Number(expStr);
+  if (ver !== 'v1' || !Number.isFinite(exp) || exp * 1000 < Date.now()) return false;
+  const key = await viewKey(env, auth);
+  const expect = new Uint8Array(await crypto.subtle.sign('HMAC', key, enc.encode(`${ver}.${expStr}`)));
+  return safeEqual(sig, b64url(expect));
+}
+
+/** 站点数据可见性：没开访问验证时公开；开了则要访客 Cookie 或后台已登录 */
+async function canView(request, env) {
+  const auth = await loadAuth(env);
+  if (!auth.enabled) return true;
+  if (await isAuthed(request, env)) return true;
+  return isViewAuthed(request, env, auth);
+}
+
 /* ───────────────────────────── 工具 ───────────────────────────── */
+
+function clearSessionCookies(request) {
+  const secure = new URL(request.url).protocol === 'https:' ? '; Secure' : '';
+  const clear = (name) => `${name}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0${secure}`;
+  const headers = new Headers({
+    'content-type': 'application/json; charset=utf-8',
+    'cache-control': 'no-store',
+  });
+  headers.append('set-cookie', clear(COOKIE));
+  headers.append('set-cookie', clear(VIEW_COOKIE));
+  return new Response(JSON.stringify({ ok: true }), { status: 200, headers });
+}
 
 function json(data, status = 200, extra = {}) {
   return new Response(JSON.stringify(data), {

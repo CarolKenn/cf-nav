@@ -21,6 +21,8 @@ const NAV = {
 const env = {
   NAV,
   ADMIN_PASSWORD: process.env.ADMIN_PASSWORD || 'nav-admin',
+  ACCESS_USERNAME: process.env.ACCESS_USERNAME || '',
+  ACCESS_PASSWORD: process.env.ACCESS_PASSWORD || '',
 };
 
 const server = http.createServer(async (req, res) => {

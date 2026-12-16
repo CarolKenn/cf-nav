@@ -4,3 +4,8 @@ ADMIN_PASSWORD=nav-admin
 
 # 可选：会话签名密钥。不填则用上面的 ADMIN_PASSWORD 派生
 # SESSION_SECRET=change-me-to-a-long-random-string
+
+# 可选：访问验证（隐私保护）。不填就默认关闭；也可以在后台「访问验证」里开启并保存
+# 注意：后台保存的配置优先级高于这两个环境变量
+# ACCESS_USERNAME=admin
+# ACCESS_PASSWORD=change-me-at-least-6-chars

@@ -267,6 +267,7 @@ const CLIENT_JS = `
   var toastEl = document.getElementById('toast');
   var sheet = document.getElementById('sheet');
   var editBtn = document.getElementById('editBtn');
+  var logoutBtn = document.getElementById('logoutBtn');
   var state = { q: '', editing: false, editingId: null };
   var tId = 0;
   var PALETTE = ['#4b7bec','#e11d48','#0ea5e9','#10b981','#f59e0b','#8b5cf6','#ec4899','#14b8a6','#f97316','#6366f1'];
@@ -802,6 +803,13 @@ const CLIENT_JS = `
     setEditing(!state.editing);
   });
 
+  if (logoutBtn) logoutBtn.addEventListener('click', function(){
+    logoutBtn.disabled = true;
+    fetch('/api/access/logout', { method: 'POST', credentials: 'same-origin' })
+      .then(function(){ location.reload(); })
+      .catch(function(){ location.reload(); });
+  });
+
   if (sheet) {
     syncGroups();
     document.getElementById('s-cancel').addEventListener('click', closeSheet);
@@ -894,7 +902,7 @@ const CLIENT_JS = `
 })();
 `;
 
-export function renderPage({ site, stats = {}, canEdit = false }) {
+export function renderPage({ site, stats = {}, canEdit = false, gateEnabled = false }) {
   const boot = JSON.stringify({ site, stats, canEdit }).replace(/</g, '\\u003c');
   return `<!DOCTYPE html>
 <html lang="zh-CN">
@@ -929,6 +937,7 @@ ${site.bgImage ? `<style>:root{--bg-img:${cssUrl(site.bgImage)};--bg-blur:${Numb
 <div class="fab">
   ${canEdit ? '<a href="/admin" title="后台设置" aria-label="后台设置"><span class="ic">\u2699</span></a>' : ''}
   <button id="editBtn" type="button" title="${canEdit ? '编辑模式' : '登录后才能编辑'}" aria-label="编辑模式"><span class="ic">\u270e</span></button>
+  ${gateEnabled ? '<button id="logoutBtn" type="button" title="退出登录" aria-label="退出登录"><span class="ic"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" style="display:block"><path d="M12 3v8"></path><path d="M6.4 6.6a8 8 0 1 0 11.2 0"></path></svg></span></button>' : ''}
 </div>
 
 <div class="sheet" id="sheet" role="dialog" aria-modal="true">
@@ -982,6 +991,101 @@ ${site.bgImage ? `<style>:root{--bg-img:${cssUrl(site.bgImage)};--bg-blur:${Numb
 <div id="toast"></div>
 <script>window.__SITE__=${boot};</script>
 <script>${CLIENT_JS}</script>
+</body>
+</html>`;
+}
+
+/* 访问验证登录页：开启隐私保护后，未登录访客只看到这张表单，不泄露站点任何内容 */
+export function renderGate() {
+  return `<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="color-scheme" content="dark">
+<meta name="robots" content="noindex,nofollow">
+<title>访问验证</title>
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<style>
+*{box-sizing:border-box}
+html,body{height:100%}
+body{margin:0;min-height:100vh;display:grid;place-items:center;padding:24px 18px;color:#fff;
+font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Hiragino Sans GB","Microsoft YaHei",sans-serif;
+-webkit-font-smoothing:antialiased;overflow-x:hidden;
+background:
+ radial-gradient(64% 56% at 6% 100%,#ff2d95 0%,transparent 60%),
+ radial-gradient(58% 56% at 88% 94%,#ff77d0 0%,transparent 62%),
+ radial-gradient(60% 50% at 50% -10%,rgba(84,116,255,.36) 0%,transparent 62%),
+ linear-gradient(158deg,#111c46,#060916 55%,#2b0f3c)}
+.box{width:100%;max-width:380px;padding:30px 26px 22px;border-radius:18px;
+background:rgba(10,12,28,.55);border:1px solid rgba(255,255,255,.13);
+-webkit-backdrop-filter:blur(18px) saturate(130%);backdrop-filter:blur(18px) saturate(130%);
+box-shadow:0 24px 64px rgba(0,0,0,.4), inset 0 1px 0 rgba(255,255,255,.08)}
+.logo{width:48px;height:48px;margin:0 auto 14px;border-radius:14px;overflow:hidden;display:block;
+box-shadow:0 8px 22px rgba(79,125,255,.35)}
+.logo svg{width:100%;height:100%;display:block}
+h1{margin:0 0 6px;font-size:20px;font-weight:800;text-align:center;letter-spacing:-.01em}
+.lead{margin:0 0 22px;text-align:center;font-size:12.5px;line-height:1.7;color:rgba(255,255,255,.58)}
+label{display:block;margin-bottom:14px;font-size:12px;color:rgba(255,255,255,.62)}
+input{width:100%;height:40px;margin-top:6px;padding:0 12px;border-radius:10px;font:inherit;font-size:13.5px;color:#fff;
+background:rgba(255,255,255,.06);border:1px solid rgba(255,255,255,.14);outline:0;
+transition:border-color .16s,background .16s}
+input:focus{border-color:rgba(150,180,255,.65);background:rgba(255,255,255,.1)}
+button{width:100%;height:40px;margin-top:4px;border:0;border-radius:10px;font:inherit;font-size:13.5px;font-weight:700;
+color:#fff;cursor:pointer;background:linear-gradient(135deg,#4f7dff,#ff5fb4);
+box-shadow:0 10px 26px rgba(90,110,255,.32);transition:filter .16s,transform .16s}
+button:hover{filter:brightness(1.08)}
+button:active{transform:scale(.985)}
+button:disabled{opacity:.62;cursor:default}
+.err{min-height:18px;margin-top:12px;text-align:center;font-size:12px;color:#ff9db0}
+.foot{margin-top:10px;text-align:center;font-size:11px;color:rgba(255,255,255,.3)}
+</style>
+</head>
+<body>
+<form class="box" id="gateForm" method="post" action="/api/access/login">
+  <span class="logo"><svg viewBox="0 0 64 64" xmlns="http://www.w3.org/2000/svg"><defs><linearGradient id="gg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#4f7dff"/><stop offset="1" stop-color="#ff5fb4"/></linearGradient></defs><rect width="64" height="64" rx="16" fill="url(#gg)"/><circle cx="32" cy="32" r="14" fill="none" stroke="#fff" stroke-width="3.6" opacity=".92"/><path d="M32 14v7M32 43v7M14 32h7M43 32h7" stroke="#fff" stroke-width="3.6" stroke-linecap="round"/><circle cx="32" cy="32" r="3.4" fill="#fff"/></svg></span>
+  <h1>访问验证</h1>
+  <p class="lead">此站点已开启隐私保护<br>请输入用户名和密码后继续访问</p>
+  <label>用户名<input id="g-user" name="username" type="text" maxlength="40" autocomplete="username" autofocus required></label>
+  <label>密码<input id="g-pass" name="password" type="password" maxlength="128" autocomplete="current-password" required></label>
+  <button type="submit" id="g-btn">进入站点</button>
+  <div class="err" id="g-err" role="alert"></div>
+  <div class="foot">仅限授权访客访问</div>
+</form>
+<script>
+(function(){
+  var form = document.getElementById('gateForm');
+  if (!form) return;
+  form.addEventListener('submit', function(e){
+    e.preventDefault();
+    var err = document.getElementById('g-err');
+    var btn = document.getElementById('g-btn');
+    var pass = document.getElementById('g-pass');
+    if (btn.disabled) return;
+    err.textContent = '';
+    btn.disabled = true; btn.textContent = '验证中…';
+    fetch('/api/access/login', {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        username: document.getElementById('g-user').value.trim(),
+        password: pass.value
+      })
+    }).then(function(r){
+      return r.json().then(function(d){ return { ok: r.ok, d: d }; });
+    }).then(function(res){
+      if (res.ok && res.d && res.d.ok) { location.reload(); return; }
+      err.textContent = (res.d && res.d.error) || '用户名或密码不正确';
+      btn.disabled = false; btn.textContent = '进入站点';
+      pass.focus(); pass.select();
+    }).catch(function(){
+      err.textContent = '网络错误，请稍后再试';
+      btn.disabled = false; btn.textContent = '进入站点';
+    });
+  });
+})();
+</script>
 </body>
 </html>`;
 }

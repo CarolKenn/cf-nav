@@ -17,6 +17,9 @@ services:
       ADMIN_PASSWORD: "change-me-please"
       # 可选：Cookie 签名密钥，不填就由密码派生
       # SESSION_SECRET: "随便一串随机字符"
+      # 可选：开启首页访问验证（也可在后台「访问验证」里设置，后台配置优先）
+      # ACCESS_USERNAME: "admin"
+      # ACCESS_PASSWORD: "at-least-6-chars"
     volumes:
       # 数据就这一个文件：/data/kv.json
       - ./data:/data

@@ -4,7 +4,7 @@ import { writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { DEFAULT_SITE } from '../src/defaults.js';
-import { renderPage, renderSetup } from '../src/page.js';
+import { renderGate, renderPage, renderSetup } from '../src/page.js';
 import { renderAdmin } from '../src/admin.js';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
@@ -88,11 +88,19 @@ const demoBackup = {
   lastFile: 'cf-nav-20261213-095622.json',
   configured: true,
 };
-const admin = renderAdmin({ site: DEFAULT_SITE, backup: demoBackup }).replace(
+const admin = renderAdmin({
+  site: DEFAULT_SITE,
+  backup: demoBackup,
+  auth: { enabled: true, source: 'kv', username: 'admin', hasPassword: true },
+}).replace(
   '<script>window.__EDIT__',
   `${adminStub}<script>window.__EDIT__`
 );
 writeFileSync(join(root, 'preview-admin.html'), admin, 'utf8');
+
+/* 访问验证登录页（开启隐私保护后，未登录访客看到的页面） */
+const gate = renderGate();
+writeFileSync(join(root, 'preview-gate.html'), gate, 'utf8');
 
 /* 未配置 ADMIN_PASSWORD 时的引导页（Workers / Docker 两种） */
 const setup = renderSetup({ workerName: 'cf-nav-demo', host: 'cf-nav-demo.example.workers.dev' }).replace(
@@ -136,6 +144,7 @@ const built = [
   ['preview.html', home],
   ['preview-edit.html', edit],
   ['preview-admin.html', admin],
+  ['preview-gate.html', gate],
   ['preview-setup.html', setup],
   ['preview-setup-docker.html', setupDocker],
   ['preview-setup-panel.html', setupPanel],
@@ -145,6 +154,7 @@ for (const [file, html] of built) checkInlineScripts(file, html);
 console.log('preview → preview.html', `${(home.length / 1024).toFixed(1)} KB`);
 console.log('preview → preview-edit.html', `${(edit.length / 1024).toFixed(1)} KB`);
 console.log('preview → preview-admin.html', `${(admin.length / 1024).toFixed(1)} KB`);
+console.log('preview → preview-gate.html', `${(gate.length / 1024).toFixed(1)} KB`);
 console.log('preview → preview-setup.html', `${(setup.length / 1024).toFixed(1)} KB`);
 console.log('preview → preview-setup-docker.html', `${(setupDocker.length / 1024).toFixed(1)} KB`);
 console.log('preview → preview-setup-panel.html', `${(setupPanel.length / 1024).toFixed(1)} KB`);

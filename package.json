@@ -12,7 +12,8 @@
     "docker:run": "docker run -d --name cf-nav -p 8787:8787 -e ADMIN_PASSWORD=nav-admin -v ./data:/data cf-nav",
     "preview": "node tools/build-preview.mjs",
     "mock": "node tools/mock-server.mjs 8788",
-    "test:backup": "node tools/test-backup.mjs"
+    "test:backup": "node tools/test-backup.mjs",
+    "test:auth": "node tools/test-auth.mjs"
   },
   "engines": {
     "node": ">=20"
@@ -21,6 +22,12 @@
     "bindings": {
       "ADMIN_PASSWORD": {
         "description": "后台登录密码（自定，建议 12 位以上）。部署时填写，之后可在 Worker 设置里修改。"
+      },
+      "ACCESS_USERNAME": {
+        "description": "可选：首页访问验证的用户名（隐私保护，也可部署后在后台「访问验证」里开启；后台配置优先）。"
+      },
+      "ACCESS_PASSWORD": {
+        "description": "可选：首页访问验证的密码（至少 6 位；也可在后台设置，后台只存加盐哈希）。"
       }
     }
   },
