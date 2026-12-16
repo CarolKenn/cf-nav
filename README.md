@@ -138,8 +138,8 @@ push 到 main 后 `.github/workflows/docker.yml` 会重建并推 `latest`，进�
    `https://github.com/CarolKenn/cf-nav`（或用 Connect GitHub 选自己的 fork），Branch 选 `main`，
    Runtime 选 **Node.js**（默认 24，≥ 20 都行），Resources 保持最小档即可。
 2. **Startup 标签**（关键两步，不对会报 `Cannot find module` 或白占 200 MB 空间）：
-   - **Entry file** 填 `server.mjs`（默认是 `index.js`，本项目的入口叫 `server.mjs`）
-   - **Start command** 从 Default 改成 **Override**，填：
+   - **Entry file** 保持默认 `index.js` 即可（根目录的 `index.js` 只是转接 `server.mjs`）；想填 `server.mjs` 也行
+   - **Start command** 建议从 Default 改成 **Override**，填：
      ```bash
      cd /home/container && exec node server.mjs
      ```
@@ -346,6 +346,7 @@ npx wrangler kv key put --binding=NAV site --path=./site.json
 ```
 cf-nav/
 ├─ wrangler.toml           # Worker 配置 + KV 绑定 + 每日 Cron
+├─ index.js                # 根目录转接入口（面板默认 `node index.js` 用）
 ├─ server.mjs              # Docker / Node 运行入口（文件版 KV + 定时器）
 ├─ Dockerfile              # node:22-alpine，无第三方依赖，entrypoint 里降权到 node
 ├─ docker-entrypoint.sh    # 启动时把 /data 权限交给 node，再 su-exec 降权
