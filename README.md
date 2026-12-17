@@ -115,6 +115,9 @@ npm run deploy
 docker run -d --name cf-nav \
   -p 8787:8787 \
   -e ADMIN_PASSWORD=换成你的密码 \
+  -e ACCESS_USERNAME=换成你的用户名 \
+  -e ACCESS_PASSWORD=换成你的密码 \
+
   -v ./data:/data \
   --restart unless-stopped \
   ghcr.io/carolkenn/cf-nav:latest
