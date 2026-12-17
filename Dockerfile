@@ -23,7 +23,7 @@ EXPOSE 8787
 VOLUME ["/data"]
 
 HEALTHCHECK --interval=30s --timeout=5s --start-period=10s \
-  CMD wget -qO- http://127.0.0.1:8787/healthz >/dev/null || exit 1
+  CMD sh -c 'wget -qO- "http://127.0.0.1:${SERVER_PORT:-${PORT:-8787}}/healthz" >/dev/null || exit 1'
 
 ENTRYPOINT ["docker-entrypoint.sh"]
 CMD ["node", "server.mjs"]
