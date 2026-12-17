@@ -39,6 +39,26 @@ function clampNum(v, fallback, min, max) {
 }
 
 /**
+ * 统一校验应用跳转链接，防止整站覆盖或备份导入写入 javascript:/data: 等危险协议
+ */
+export function cleanUrl(raw) {
+  const v = String(raw ?? '').trim();
+  if (!v) return '#';
+  if (/^(https?:\/\/|mailto:|tel:|\/|#)/i.test(v)) return v.slice(0, 500);
+  // 拦截含其它 scheme 的地址（如 javascript:、vbscript:、data:）
+  if (/^[a-z][a-z0-9+.-]*:/i.test(v)) return '#';
+  return ('https://' + v).slice(0, 500);
+}
+
+/**
+ * 统一校验卡片色值，仅允许合法的 Hex 颜色
+ */
+export function cleanColor(raw, fallback = '#3b82f6') {
+  const v = String(raw ?? '').trim();
+  return /^#[0-9a-f]{3,8}$/i.test(v) ? v : fallback;
+}
+
+/**
  * 背景值只放行三类，避免把任意字符串塞进 CSS：
  *  - CSS 渐变（linear/radial/conic-gradient）
  *  - data:image/...;base64（本地上传后被压缩成 JPEG）
@@ -60,6 +80,41 @@ export function cleanBgImage(raw) {
 export function normalizeSite(input) {
   const s = input && typeof input === 'object' ? input : {};
   const base = { ...DEFAULT_SITE, ...s };
+
+  const groupOrder = [];
+  const seenGroups = new Set();
+  if (Array.isArray(base.groupOrder)) {
+    for (const g of base.groupOrder) {
+      const name = String(g ?? '').trim().slice(0, 24);
+      if (!name || seenGroups.has(name)) continue;
+      seenGroups.add(name);
+      groupOrder.push(name);
+      if (groupOrder.length >= 20) break;
+    }
+  }
+
+  const usedIds = new Set();
+  const apps = (Array.isArray(base.apps) ? base.apps : []).map((a, i) => {
+    const item = a && typeof a === 'object' ? a : {};
+    const rawId = String(item.id || 'app-' + i).trim().slice(0, 64) || 'app-' + i;
+    let id = rawId;
+    let suffix = 1;
+    while (usedIds.has(id)) {
+      id = `${rawId}-${suffix++}`;
+    }
+    usedIds.add(id);
+
+    return {
+      id,
+      name: String(item.name || '未命名').slice(0, 40),
+      url: cleanUrl(item.url),
+      icon: String(item.icon || '').slice(0, 200),
+      color: cleanColor(item.color),
+      group: String(item.group || '其他').slice(0, 24),
+      desc: String(item.desc || '').slice(0, 60),
+    };
+  });
+
   return {
     title: String(base.title || 'Sun-Panel').slice(0, 60),
     desc: String(base.desc || '').slice(0, 120),
@@ -68,15 +123,7 @@ export function normalizeSite(input) {
     bgImage: cleanBgImage(base.bgImage),
     bgBlur: clampNum(base.bgBlur, 0, 0, 24),
     bgDim: clampNum(base.bgDim, 35, 0, 85),
-    groupOrder: Array.isArray(base.groupOrder) ? base.groupOrder.map((g) => String(g)).slice(0, 20) : [],
-    apps: (Array.isArray(base.apps) ? base.apps : []).map((a, i) => ({
-      id: String(a.id || 'app-' + i),
-      name: String(a.name || '未命名').slice(0, 40),
-      url: String(a.url || '#').slice(0, 500),
-      icon: String(a.icon || '').slice(0, 200),
-      color: String(a.color || '#3b82f6').slice(0, 20),
-      group: String(a.group || '其他').slice(0, 24),
-      desc: String(a.desc || '').slice(0, 60),
-    })),
+    groupOrder,
+    apps,
   };
 }

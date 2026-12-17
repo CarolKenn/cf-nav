@@ -7,6 +7,8 @@ const CFG_KEY = 'backup';
 const SITE_KEY = 'site';
 const STATS_KEY = 'stats';
 const NAME_RE = /^cf-nav-\d{8}-\d{6}\.json$/;
+const DAV_TIMEOUT_MS = 15_000;
+const MAX_STATS_CHARS = 200_000;
 
 export const DEFAULT_BACKUP = {
   url: '', // WebDAV 根地址，如 https://dav.jianguoyun.com/dav
@@ -42,6 +44,61 @@ export function normalizeBackup(input) {
     lastResult: String(b.lastResult || '').slice(0, 200),
     lastFile: String(b.lastFile || '').slice(0, 200),
   };
+}
+
+/* ───────────────────────── 安全校验与超时封装 ───────────────────────── */
+
+const BLOCKED_META_HOSTS = new Set([
+  '169.254.169.254',
+  '169.254.170.2',
+  'metadata.google.internal',
+  'metadata.goog',
+]);
+
+function isPrivateOrLoopback(host) {
+  if (host === 'localhost' || host === '::1' || host === '[::1]') return true;
+  if (/^127\./.test(host) || /^10\./.test(host) || /^192\.168\./.test(host)) return true;
+  if (/^172\.(1[6-9]|2\d|3[01])\./.test(host)) return true;
+  return false;
+}
+
+function assertSafeWebDavUrl(rawUrl, env) {
+  let parsed;
+  try {
+    parsed = new URL(rawUrl);
+  } catch {
+    throw new Error('WebDAV 地址格式无效');
+  }
+  if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
+    throw new Error('WebDAV 仅支持 http/https 协议');
+  }
+  const host = parsed.hostname.toLowerCase();
+  if (
+    BLOCKED_META_HOSTS.has(host) ||
+    /^169\.254\./.test(host) ||
+    host === '[fd00:ec2::254]' ||
+    host.startsWith('[fe80:')
+  ) {
+    throw new Error('出于安全限制，禁止访问云元数据或链路本地地址');
+  }
+  // 家庭局域网 NAS/Alist 默认可用；如在公网多租户环境部署，可设 ALLOW_PRIVATE_WEBDAV=false 禁用内网地址
+  if (env && String(env.ALLOW_PRIVATE_WEBDAV).toLowerCase() === 'false' && isPrivateOrLoopback(host)) {
+    throw new Error('当前配置禁止访问内网或回环 WebDAV 地址');
+  }
+}
+
+async function davFetch(url, options = {}, timeoutMs = DAV_TIMEOUT_MS, env = null) {
+  assertSafeWebDavUrl(url, env);
+  if (typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function') {
+    return fetch(url, { ...options, signal: AbortSignal.timeout(timeoutMs) });
+  }
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), timeoutMs);
+  try {
+    return await fetch(url, { ...options, signal: ctrl.signal });
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 /* ───────────────────────── 配置读写 ───────────────────────── */
@@ -109,12 +166,12 @@ function fileUrl(cfg, name) {
   return baseUrl(cfg) + '/' + [...segs, encodeURIComponent(name)].join('/');
 }
 
-async function ensureDir(cfg) {
+async function ensureDir(cfg, env) {
   if (!cfg.dir) return;
   let path = baseUrl(cfg);
   for (const seg of cfg.dir.split('/').filter(Boolean)) {
     path += '/' + encodeURIComponent(seg);
-    const res = await fetch(path, { method: 'MKCOL', headers: headers(cfg) });
+    const res = await davFetch(path, { method: 'MKCOL', headers: headers(cfg) }, DAV_TIMEOUT_MS, env);
     // 405 = 已存在；403/409 = 多半也是已存在，真正的错误留给后面的 PUT 报
     if (res.status >= 400 && ![403, 405, 409].includes(res.status)) {
       throw new Error(`创建远端目录失败（HTTP ${res.status}）`);
@@ -147,14 +204,28 @@ function pickNum(block, tag) {
   return m ? Number(m[1]) || 0 : 0;
 }
 
+function safeDecodeURIComponent(s) {
+  try {
+    return decodeURIComponent(s);
+  } catch {
+    return s;
+  }
+}
+
 /** 列出远端目录里的备份文件，按时间倒序 */
-export async function listRemote(cfg) {
+export async function listRemote(cfg, env = null) {
   if (!cfg.url) throw new Error('还没配置 WebDAV 地址');
-  const res = await fetch(baseUrl(cfg) + (cfg.dir ? '/' + cfg.dir.split('/').map(encodeURIComponent).join('/') : '') + '/', {
-    method: 'PROPFIND',
-    headers: headers(cfg, { depth: '1', 'content-type': 'application/xml; charset=utf-8' }),
-    body: '<?xml version="1.0" encoding="utf-8"?><d:propfind xmlns:d="DAV:"><d:prop><d:getcontentlength/><d:getlastmodified/></d:prop></d:propfind>',
-  });
+  const dirPath = cfg.dir ? '/' + cfg.dir.split('/').filter(Boolean).map(encodeURIComponent).join('/') : '';
+  const res = await davFetch(
+    baseUrl(cfg) + dirPath + '/',
+    {
+      method: 'PROPFIND',
+      headers: headers(cfg, { depth: '1', 'content-type': 'application/xml; charset=utf-8' }),
+      body: '<?xml version="1.0" encoding="utf-8"?><d:propfind xmlns:d="DAV:"><d:prop><d:getcontentlength/><d:getlastmodified/></d:prop></d:propfind>',
+    },
+    DAV_TIMEOUT_MS,
+    env
+  );
   if (res.status === 401) throw new Error('WebDAV 认证失败（401），请检查用户名和密码');
   if (res.status === 404) return [];
   if (!res.ok && res.status !== 207) throw new Error(`列取远端目录失败（HTTP ${res.status}）`);
@@ -164,7 +235,8 @@ export async function listRemote(cfg) {
   for (const block of xml.split(/<[a-z0-9]*:?response[\s>]/i).slice(1)) {
     const href = pickHref(block);
     if (!href) continue;
-    const name = decodeURIComponent(href.split('/').filter(Boolean).pop() || '');
+    const rawName = href.split('/').filter(Boolean).pop() || '';
+    const name = safeDecodeURIComponent(rawName);
     if (!NAME_RE.test(name)) continue;
     files.push({ name, size: pickNum(block, 'getcontentlength'), modified: pickNum(block, 'getlastmodified') });
   }
@@ -208,13 +280,19 @@ export async function backupNow(env) {
   const payload = await buildBackup(env);
   const name = backupFileName();
   const body = JSON.stringify(payload, null, 2);
+  const byteSize = new TextEncoder().encode(body).byteLength;
 
-  await ensureDir(cfg);
-  const res = await fetch(fileUrl(cfg, name), {
-    method: 'PUT',
-    headers: headers(cfg, { 'content-type': 'application/json; charset=utf-8' }),
-    body,
-  });
+  await ensureDir(cfg, env);
+  const res = await davFetch(
+    fileUrl(cfg, name),
+    {
+      method: 'PUT',
+      headers: headers(cfg, { 'content-type': 'application/json; charset=utf-8' }),
+      body,
+    },
+    DAV_TIMEOUT_MS,
+    env
+  );
   if (res.status === 401) throw new Error('WebDAV 认证失败（401），请检查用户名和密码');
   if (res.status === 403) throw new Error('WebDAV 拒绝写入（403），检查账号是否有该目录的写权限');
   if (!res.ok) throw new Error(`上传失败（HTTP ${res.status}）`);
@@ -222,9 +300,9 @@ export async function backupNow(env) {
   // 清理超出保留份数的旧备份（只删自己命名的文件）
   let pruned = 0;
   try {
-    const files = await listRemote(cfg);
+    const files = await listRemote(cfg, env);
     for (const f of files.slice(cfg.keep)) {
-      const r = await fetch(fileUrl(cfg, f.name), { method: 'DELETE', headers: headers(cfg) });
+      const r = await davFetch(fileUrl(cfg, f.name), { method: 'DELETE', headers: headers(cfg) }, DAV_TIMEOUT_MS, env);
       if (r.ok || r.status === 404) pruned++;
     }
   } catch {
@@ -238,7 +316,7 @@ export async function backupNow(env) {
     password: undefined,
   });
 
-  return { file: name, size: body.length, pruned };
+  return { file: name, size: byteSize, pruned };
 }
 
 /** 用一份备份内容覆盖 KV。WebDAV 恢复与本地文件恢复共用。 */
@@ -267,7 +345,11 @@ export async function applyBackup(env, data) {
 
   await env.NAV.put(SITE_KEY, JSON.stringify(site));
   if (data.stats && typeof data.stats === 'object') {
-    await env.NAV.put(STATS_KEY, JSON.stringify(data.stats).slice(0, 200_000));
+    const statsJson = JSON.stringify(data.stats);
+    // 避免直接 .slice() 截断导致写入非法 JSON 损坏 stats
+    if (statsJson.length <= MAX_STATS_CHARS) {
+      await env.NAV.put(STATS_KEY, statsJson);
+    }
   }
   return site;
 }
@@ -277,11 +359,11 @@ export async function restoreLatest(env) {
   if (!cfg.url) throw new Error('还没配置 WebDAV 地址');
   if (!env.NAV) throw new Error('没有绑定 KV，无法恢复');
 
-  const files = await listRemote(cfg);
+  const files = await listRemote(cfg, env);
   if (!files.length) throw new Error('远端没有找到备份文件');
 
   const target = files[0].name;
-  const res = await fetch(fileUrl(cfg, target), { headers: headers(cfg) });
+  const res = await davFetch(fileUrl(cfg, target), { headers: headers(cfg) }, DAV_TIMEOUT_MS, env);
   if (res.status === 401) throw new Error('WebDAV 认证失败（401），请检查用户名和密码');
   if (!res.ok) throw new Error(`下载 ${target} 失败（HTTP ${res.status}）`);
 

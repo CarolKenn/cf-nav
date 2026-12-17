@@ -85,6 +85,16 @@ body{
 .sec-h{display:flex;align-items:center;gap:8px;margin:0 0 12px;font-size:13px;font-weight:700;
   letter-spacing:.01em;color:rgba(255,255,255,.92)}
 .sec-h .cnt{font-size:11px;font-weight:600;color:var(--muted2);padding:1px 6px;border-radius:5px;background:rgba(255,255,255,.07)}
+/* 每个分类标题后的隐藏“+”号：默认隐藏，悬停分类、聚焦或编辑模式下显现 */
+.sec-add{width:20px;height:20px;padding:0;flex:0 0 20px;border-radius:6px;display:inline-grid;place-items:center;
+  border:1px dashed rgba(255,255,255,.28);background:rgba(255,255,255,.05);
+  color:rgba(255,255,255,.78);font:inherit;font-size:14px;font-weight:400;line-height:1;
+  cursor:pointer;opacity:0;pointer-events:none;transform:scale(.92);
+  transition:opacity .18s,transform .18s,background .16s,border-color .16s,color .16s}
+.sec:hover .sec-add,.sec-h:focus-within .sec-add,.edit-on .sec-add{
+  opacity:1;pointer-events:auto;transform:scale(1)}
+.sec-add:hover{background:rgba(120,150,255,.26);border-color:rgba(160,185,255,.85);color:#fff}
+.sec-add:focus-visible{outline:2px solid rgba(160,185,255,.85);outline-offset:1px}
 .sec-h::after{content:"";height:1px;flex:1;background:linear-gradient(90deg,rgba(255,255,255,.14),transparent)}
 
 .stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(148px,1fr));gap:12px}
@@ -101,8 +111,8 @@ body{
 .bar i{display:block;height:100%;border-radius:3px;background:linear-gradient(90deg,#8ab4ff,#ff7ad1);
   transition:width .5s cubic-bezier(.22,1,.36,1)}
 
-/* 只有图标：没有卡片底框，图标本身就是一个正方形 */
-.apps{display:grid;grid-template-columns:repeat(auto-fill,minmax(78px,1fr));gap:14px 8px}
+/* 只有图标：没有卡片底框，图标本身就是一个正方形；桌面端每行最多 10 个，超过自动换行 */
+.apps{display:grid;grid-template-columns:repeat(10,minmax(0,1fr));gap:14px 8px}
 .app{position:relative;display:flex;flex-direction:column;align-items:center;gap:7px;
   padding:2px 0;background:none;border:0;text-decoration:none;color:inherit;font:inherit;cursor:pointer;
   transition:transform .18s cubic-bezier(.22,1,.36,1)}
@@ -237,6 +247,12 @@ body{
 #editBtn:hover{filter:brightness(1.1);transform:translateY(-2px)}
 #editBtn.on{background:linear-gradient(135deg,rgba(34,197,94,.92),rgba(14,165,233,.92));
   box-shadow:0 6px 16px rgba(34,197,94,.36)}
+@media (hover:none){
+  .sec-add{opacity:.42;pointer-events:auto;transform:scale(1)}
+}
+@media (max-width:860px){
+  .apps{grid-template-columns:repeat(auto-fill,minmax(74px,1fr))}
+}
 @media (max-width:600px){ .fab{right:12px;bottom:12px;gap:7px} .fab button,.fab a{width:34px;height:34px;border-radius:10px} }
 
 @media (max-width:600px){
@@ -251,7 +267,7 @@ body{
 }
 @media (prefers-reduced-motion:reduce){
   .blob{animation:none}
-  .app,.bar i{transition:none}
+  .app,.bar i,.sec-add{transition:none}
 }
 `;
 
@@ -278,6 +294,12 @@ const CLIENT_JS = `
     });
   }
   function norm(s){ return String(s == null ? '' : s).toLowerCase().trim(); }
+  function safeHref(u){
+    var s = String(u == null ? '' : u).trim();
+    if (!s) return '#';
+    if (/^(https?:\\/\\/|mailto:|tel:|\\/|#)/i.test(s)) return s;
+    return '#';
+  }
 
   function toast(msg){
     if (!toastEl) return;
@@ -304,7 +326,7 @@ const CLIENT_JS = `
         + '<span class="ops"><button type="button" data-del="' + esc(a.id) + '" title="删除">\\u00d7</button></span>'
         + inner + '</div>';
     }
-    var href = a.url || '#';
+    var href = safeHref(a.url);
     return '<a class="app" href="' + esc(href) + '" target="_blank" rel="noopener noreferrer"'
       + ' data-id="' + esc(a.id) + '" title="' + esc(a.name + (a.desc ? ' · ' + a.desc : '') + '\\n' + href) + '">'
       + inner + '</a>';
@@ -371,8 +393,13 @@ const CLIENT_JS = `
       shown += list.length;
       var tiles = list.map(card).join('');
       if (state.editing && !q) tiles += addTile(g);
+      var addBtn = !q
+        ? '<button type="button" class="sec-add" data-add="' + esc(g) + '"'
+          + ' title="' + esc(canEdit ? '添加到「' + g + '」' : '登录后可添加到「' + g + '」') + '"'
+          + ' aria-label="' + esc('添加到' + g) + '">+</button>'
+        : '';
       html += '<section class="sec"><h2 class="sec-h">' + esc(g)
-        + '<span class="cnt">' + list.length + '</span></h2>'
+        + '<span class="cnt">' + list.length + '</span>' + addBtn + '</h2>'
         + '<div class="apps">' + tiles + '</div></section>';
     });
 
@@ -393,7 +420,7 @@ const CLIENT_JS = `
       { i: '\\u25a6', k: '应用', v: n + ' 个', p: Math.min(100, n * 4 || 3) },
       { i: '\\u25a4', k: '分组', v: g + ' 组', p: Math.min(100, g * 14 || 3) },
       { i: '\\u25d4', k: '访问', v: pv + ' 次', p: pv ? Math.min(100, 14 + Math.log(pv + 1) / Math.log(2) * 8) : 4 },
-      { i: '\\u2601', k: '边缘', v: stats.colo || 'CF', p: 100 },
+      { i: '\\u2601', k: '边缘', v: esc(stats.colo || 'CF'), p: 100 },
       { i: '\\u2310', k: 'KV 读取', v: (latency == null ? '—' : latency + ' ms'), p: latency == null ? 20 : Math.max(8, Math.min(100, 100 - latency * 6)) }
     ];
     el.innerHTML = items.map(function(it){
@@ -546,7 +573,7 @@ const CLIENT_JS = `
     if (editBtn) {
       editBtn.classList.toggle('on', state.editing);
       var ic = editBtn.querySelector('.ic');
-      if (ic) ic.textContent = state.editing ? '\u2713' : '\u270e';
+      if (ic) ic.textContent = state.editing ? '\\u2713' : '\\u270e';
       editBtn.title = state.editing ? '退出编辑' : (canEdit ? '编辑模式' : '登录后才能编辑');
       editBtn.setAttribute('aria-label', state.editing ? '退出编辑' : '编辑模式');
     }
@@ -789,7 +816,16 @@ const CLIENT_JS = `
     if (del) { e.preventDefault(); e.stopPropagation(); removeApp(del.dataset.del); return; }
 
     var add = el.closest ? el.closest('[data-add]') : null;
-    if (add) { e.preventDefault(); openSheet(null, add.dataset.add); return; }
+    if (add) {
+      e.preventDefault();
+      if (!canEdit) {
+        toast('请先登录后台后再添加网址');
+        setTimeout(function(){ location.href = '/admin'; }, 800);
+        return;
+      }
+      openSheet(null, add.dataset.add);
+      return;
+    }
 
     var tile = el.closest ? el.closest('.app') : null;
     if (tile && state.editing) { e.preventDefault(); openSheet(tile.dataset.id); return; }
