@@ -74,11 +74,12 @@
 
 1. 填 **用户名**（不能有空格，最长 40 字符）和 **密码**（至少 6 位），点「保存访问验证」
 2. 打开首页 `/`：未验证的访客只会看到一张深色登录卡片（不泄露标题、应用、统计等任何数据），输入正确的用户名 + 密码才显示导航页
-3. 想关掉：`/admin` →「关闭访问验证」，首页立刻恢复公开
+3. 直接访问 `/admin` 也会先 302 回 `/?next=/admin` 验证，通过后自动回到后台登录页；未通过验证时直接调 `POST /api/login` 会被 403 拒绝
+4. 想关掉：`/admin` →「关闭访问验证」，首页立刻恢复公开
 
 细节：
 
-- **验证通过后只是访客**：能看首页、用搜索，点 ✎ 仍会跳到 `/admin` 要求输入 `ADMIN_PASSWORD`，不能直接改卡片；后台已登录的浏览器会自动通过访问验证，可以直接看也能编辑
+- **验证通过后只是访客**：能看首页、用搜索，点 ✎ 仍会跳到 `/admin` 要求输入 `ADMIN_PASSWORD`，不能直接改卡片；后台已登录的浏览器可以直接查看首页也能编辑，但 `/admin` 页面本身始终要求先通过访问验证（只有后台会话、没有访客 Cookie 也会先跳回 `/?next=/admin`，验证完自动回来）
 - **访客会话**：`nav_view` Cookie，HttpOnly + SameSite=Lax，7 天有效，HTTPS 下自动带 Secure；右下角会多一枚 ⏻ 图标可退出登录（同时清掉后台会话）
 - **改用户名或改密码后旧会话立即失效**，需要重新登录；改密码时把密码框留空 = 只改用户名、沿用原密码
 - **密码只存加盐哈希**：PBKDF2-HMAC-SHA256，100000 次迭代（Cloudflare Workers 的 WebCrypto 上限），16 字节随机盐，只存 KV 的 `auth` 键；接口不会回传哈希或明文，后台也只显示「已设置」
@@ -310,9 +311,9 @@ npx wrangler kv key put --binding=NAV site --path=./site.json
 | 方法 | 路径 | 说明 |
 | --- | --- | --- |
 | GET | `/` | 导航首页；开启访问验证且未登录时返回访问验证页 |
-| GET | `/admin` | 后台（未登录显示登录页） |
+| GET | `/admin` | 后台（未登录显示登录页；开启访问验证且未通过时 302 到 `/?next=/admin`） |
 | GET | `/api/site` | 读取当前站点 JSON（未开启访问验证时公开；开启后需访客或后台登录） |
-| POST | `/api/login` | 后台登录：`{password}` → 下发 `nav_session` Cookie（7 天） |
+| POST | `/api/login` | 后台登录：`{password}` → 下发 `nav_session` Cookie（7 天）；开启访问验证时需先持有访客 Cookie，否则 403 |
 | POST | `/api/logout` | 清除后台会话（同时清 `nav_view`） |
 | POST | `/api/access/login` | 访客登录：`{username, password}` → 下发 `nav_view` Cookie（7 天） |
 | POST | `/api/access/logout` | 退出登录，清除 `nav_view` 与 `nav_session` |

@@ -126,6 +126,14 @@ async function handleAdmin(request, env) {
     const runtime = ['docker', 'panel'].includes(env.__RUNTIME) ? env.__RUNTIME : 'workers';
     return new Response(renderSetup({ workerName, host, runtime }), { status: 503, headers: htmlHeaders() });
   }
+  /* 开启访问验证后，/admin 一律先要求访客验证（nav_view Cookie）：
+     即使浏览器里有旧的后台会话也不放行，没通过就跳回首页的验证页，验证完自动回到 /admin */
+  const gate = await loadAuth(env);
+  if (gate.enabled && !(await isViewAuthed(request, env, gate))) {
+    const url = new URL(request.url);
+    const next = encodeURIComponent(url.pathname + url.search);
+    return Response.redirect(new URL(`/?next=${next}`, url).toString(), 302);
+  }
   if (!authed) return new Response(renderLogin({ weak: env.ADMIN_PASSWORD === 'nav-admin' }), { headers: htmlHeaders() });
 
   const site = await loadSite(env);
@@ -148,6 +156,8 @@ async function handleApi(request, env, url, ctx) {
 
   if (path === '/api/login' && method === 'POST') {
     if (!env.ADMIN_PASSWORD) return json({ ok: false, error: '服务端未配置 ADMIN_PASSWORD' }, 500);
+    /* 开了访问验证时，不能绕过首页验证直接调登录接口换后台 Cookie */
+    if (!(await canView(request, env))) return json({ ok: false, error: '请先通过首页访问验证' }, 403);
     const body = await readJson(request);
     const pwd = String(body.password || '');
     if (!safeEqual(pwd, env.ADMIN_PASSWORD)) return json({ ok: false, error: '密码不正确' }, 401);

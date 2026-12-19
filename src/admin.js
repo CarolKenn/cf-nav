@@ -251,7 +251,7 @@ const ADMIN_JS = `
 
   var authOff = document.getElementById('a-off');
   if (authOff) authOff.addEventListener('click', function(){
-    if (!confirm('关闭后任何知道网址的人都能直接打开首页，确定关闭访问验证？')) return;
+    if (!confirm('关闭后任何知道网址的人都能直接打开首页和后台登录页，确定关闭访问验证？')) return;
     var btn = this;
     btn.disabled = true; btn.textContent = '关闭中…';
     authCall('PUT', { clear: true }, '访问验证已关闭')
@@ -595,12 +595,12 @@ export function renderAdmin({ site, backup = {}, auth = {} }) {
   </section>
 
   <section class="card">
-    <h2>访问验证 <small>开启后需用户名 + 密码才能打开首页 · 保护隐私</small></h2>
+    <h2>访问验证 <small>开启后需用户名 + 密码才能打开首页和后台 · 保护隐私</small></h2>
     <div class="grid2">
       <label>用户名<input type="text" id="a-user" maxlength="40" autocomplete="off" placeholder="例如 admin"></label>
       <label>密码<input type="password" id="a-pass" maxlength="128" autocomplete="new-password" placeholder="至少 6 位"></label>
     </div>
-    <p class="hint">开启后，访问首页会先停在访问验证页，输入正确的用户名和密码才显示内容；后台仍用 ADMIN_PASSWORD 登录，已登录后台的浏览器可直接查看首页。密码只保存加盐哈希，不会回传浏览器；留空密码表示不修改已保存的密码。本地 / WebDAV 备份不包含访问验证信息，恢复备份不会改动它。</p>
+    <p class="hint">开启后，访问首页会先停在访问验证页，输入正确的用户名和密码才显示内容；直接打开 /admin 也会先跳回首页验证，通过后才能看到后台登录页（仍用 ADMIN_PASSWORD 登录），仅凭之前登录过后台（仅后台 Cookie）进不去。密码只保存加盐哈希，不会回传浏览器；留空密码表示不修改已保存的密码。本地 / WebDAV 备份不包含访问验证信息，恢复备份不会改动它。</p>
     <div class="btnrow">
       <button class="btn primary" id="a-save" type="button">保存访问验证</button>
       <button class="btn" id="a-off" type="button">关闭访问验证</button>

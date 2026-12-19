@@ -195,6 +195,8 @@ r = await call('/');
 check('退出后回到访问验证页', r.status === 200 && r.text.includes('id="gateForm"'));
 
 /* ── 10. 备份 / 恢复不会改动访问验证 ── */
+// 开了访问验证后，后台登录前必须先通过首页验证（/admin 与 /api/login 都要求）
+await call('/api/access/login', { method: 'POST', body: { username: 'bob', password: 'newpass456' } });
 await call('/api/login', { method: 'POST', body: { password: 'admin-secret-123' } });
 r = await call('/api/admin/backup/upload', {
   method: 'POST',
@@ -236,9 +238,10 @@ const envHalf = { ...baseEnv, ACCESS_USERNAME: 'onlyuser' };
 r = await call('/', { env: envHalf });
 check('只设环境变量用户名不启用访问验证', r.text.includes('window.__SITE__') && !r.text.includes('id="gateForm"'));
 
-// 后台查看环境变量来源
+// 后台查看环境变量来源（先过首页访问验证）
 cookies = {};
 store.clear();
+await call('/api/access/login', { method: 'POST', body: { username: 'envuser', password: 'envpass123' }, env: env2 });
 await call('/api/login', { method: 'POST', body: { password: 'admin-secret-123' }, env: env2 });
 r = await call('/admin', { env: env2 });
 check('后台能看到来源为环境变量', r.text.includes('"source":"env"') && r.text.includes('envuser'));
@@ -275,6 +278,56 @@ check('伪造 / 过期 Cookie 不通过', r.text.includes('id="gateForm"'));
 cookies = {};
 r = await call('/api/site');
 check('无 Cookie 读 /api/site 401', r.status === 401);
+
+/* ── 14. 开启访问验证后 /admin 也必须先通过首页访问验证 ── */
+store.clear();
+cookies = {};
+await call('/api/login', { method: 'POST', body: { password: 'admin-secret-123' } });
+await call('/api/admin/auth', { method: 'PUT', body: { username: 'gateuser', password: 'gatepass123' } });
+await call('/api/logout', { method: 'POST' });
+cookies = {};
+r = await call('/admin');
+check(
+  '未过访问验证访问 /admin → 302 回首页验证',
+  r.status === 302 && String(r.headers.get('location') || '').endsWith('/?next=%2Fadmin'),
+  `${r.status} ${r.headers.get('location')}`
+);
+r = await call('/api/login', { method: 'POST', body: { password: 'admin-secret-123' } });
+check('未过访问验证直调 /api/login → 403 且不下发后台 Cookie', r.status === 403 && !cookies.nav_session);
+r = await call('/api/access/login', { method: 'POST', body: { username: 'gateuser', password: 'gatepass123' } });
+check('通过首页访问验证', r.status === 200 && r.data.ok === true && !!cookies.nav_view);
+r = await call('/admin');
+check('通过访问验证后 /admin 显示管理登录页', r.status === 200 && r.text.includes('管理登录'));
+r = await call('/api/login', { method: 'POST', body: { password: 'admin-secret-123' } });
+check('随后可正常登录后台', r.status === 200 && r.data.ok === true && !!cookies.nav_session);
+r = await call('/admin');
+check('登录后进入后台页面', r.status === 200 && r.text.includes('访问验证') && !r.text.includes('<h1>管理登录</h1>'));
+cookies = { nav_session: cookies.nav_session };
+r = await call('/admin');
+check(
+  '已有后台会话但无访客 Cookie 时 /admin 仍先跳回验证页',
+  r.status === 302 && String(r.headers.get('location') || '').endsWith('/?next=%2Fadmin'),
+  `${r.status} ${r.headers.get('location')}`
+);
+
+/* ── 15. 浏览器里残留旧后台会话（无 nav_view）也不能直进 /admin ── */
+store.clear();
+cookies = {};
+await call('/api/login', { method: 'POST', body: { password: 'admin-secret-123' } });
+r = await call('/api/admin/auth', { method: 'PUT', body: { username: 'strictuser', password: 'vyntkqp482' } });
+const staleAdmin = cookies.nav_session;
+cookies = {};
+r = await call('/admin', { headers: { cookie: `nav_session=${staleAdmin}` } });
+check(
+  '旧后台 Cookie 单独访问 /admin → 302 验证页',
+  r.status === 302 && String(r.headers.get('location') || '').endsWith('/?next=%2Fadmin'),
+  `${r.status} ${r.headers.get('location')}`
+);
+r = await call('/api/access/login', { method: 'POST', body: { username: 'strictuser', password: 'vyntkqp482' } });
+check('严格模式：先过访问验证', r.status === 200 && !!cookies.nav_view);
+cookies = { nav_session: staleAdmin, nav_view: cookies.nav_view };
+r = await call('/admin');
+check('带上访客 Cookie 后可直接进后台（不再要求重登）', r.status === 200 && !r.text.includes('<h1>管理登录</h1>'));
 
 console.log(failed ? `\n✗ ${failed} 项失败` : '\n✓ 全部通过');
 if (failed) process.exitCode = 1;

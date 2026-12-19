@@ -1111,7 +1111,15 @@ button:disabled{opacity:.62;cursor:default}
     }).then(function(r){
       return r.json().then(function(d){ return { ok: r.ok, d: d }; });
     }).then(function(res){
-      if (res.ok && res.d && res.d.ok) { location.reload(); return; }
+      if (res.ok && res.d && res.d.ok) {
+        // 从 /admin 等受保护页面跳来时会带 ?next=/admin，验证通过后直接回去（只允许站内路径）
+        var next = '';
+        try { next = new URLSearchParams(location.search).get('next') || ''; } catch (e) {}
+        if (next && next.charAt(0) === '/' && next.charAt(1) !== '/' && next.indexOf('\\\\') < 0) {
+          location.href = next; return;
+        }
+        location.reload(); return;
+      }
       err.textContent = (res.d && res.d.error) || '用户名或密码不正确';
       btn.disabled = false; btn.textContent = '进入站点';
       pass.focus(); pass.select();
